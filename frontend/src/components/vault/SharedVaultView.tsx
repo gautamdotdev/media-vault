@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
+import {
   FileImage, FileVideo, Play, Star, Grid3X3, List, Search,
   XCircle, RefreshCw
 } from 'lucide-react';
@@ -14,7 +14,7 @@ export function SharedVaultView() {
   const [vault, setVault] = useState<Vault | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  
+
   const [filter, setFilter] = useState<FilterOption>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [searchQuery, setSearchQuery] = useState('');
@@ -44,18 +44,18 @@ export function SharedVaultView() {
   const filteredMedia = useMemo(() => {
     if (!vault) return [];
     let items = [...vault.media];
-    
+
     // Filter
     if (filter === 'images') items = items.filter(m => m.type === 'image');
     if (filter === 'videos') items = items.filter(m => m.type === 'video');
     if (filter === 'starred') items = items.filter(m => m.starred);
-    
+
     // Search
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       items = items.filter(m => m.name.toLowerCase().includes(q));
     }
-    
+
     return items;
   }, [vault, filter, searchQuery]);
 
@@ -109,8 +109,8 @@ export function SharedVaultView() {
             <button onClick={() => setSearchOpen(!searchOpen)} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
               <Search size={18} />
             </button>
-            <button 
-              onClick={fetchSharedVault} 
+            <button
+              onClick={fetchSharedVault}
               disabled={refreshing}
               title="Sync media"
               className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors disabled:opacity-40"
@@ -125,7 +125,7 @@ export function SharedVaultView() {
 
         <AnimatePresence>
           {searchOpen && (
-            <motion.div 
+            <motion.div
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
@@ -149,9 +149,8 @@ export function SharedVaultView() {
             <button
               key={f}
               onClick={() => setFilter(f)}
-              className={`relative h-full text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-colors ${
-                filter === f ? 'text-vault-accent' : 'text-vault-muted hover:text-vault-text'
-              }`}
+              className={`relative h-full text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-colors ${filter === f ? 'text-vault-accent' : 'text-vault-muted hover:text-vault-text'
+                }`}
             >
               {f}
               {filter === f && (
@@ -172,8 +171,8 @@ export function SharedVaultView() {
         ) : viewMode === 'grid' ? (
           <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-4">
             {filteredMedia.map((m, idx) => (
-              <div 
-                key={m.id} 
+              <div
+                key={m.id}
                 onClick={() => setPreviewIndex(idx)}
                 className="aspect-square bg-vault-elevated group cursor-pointer overflow-hidden relative border border-vault-border hover:border-vault-muted transition-colors"
               >
@@ -195,7 +194,7 @@ export function SharedVaultView() {
         ) : (
           <div className="space-y-1">
             {filteredMedia.map((m, idx) => (
-              <div 
+              <div
                 key={m.id}
                 onClick={() => setPreviewIndex(idx)}
                 className="flex items-center gap-4 p-2 bg-vault-elevated/50 border border-vault-border hover:border-vault-muted cursor-pointer transition-colors"
