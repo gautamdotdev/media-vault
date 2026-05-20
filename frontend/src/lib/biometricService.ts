@@ -35,7 +35,7 @@ export async function registerBiometric(): Promise<void> {
     const available = await isBiometricAvailable();
     if (!available) {
       throw new Error(
-        "Biometric authentication is not available on this device"
+        "Biometric authentication is not available on this device",
       );
     }
 
@@ -70,17 +70,17 @@ export async function registerBiometric(): Promise<void> {
     };
 
     const credential = (await navigator.credentials.create(
-      credentialCreationOptions
+      credentialCreationOptions,
     )) as PublicKeyCredential | null;
 
     if (!credential) {
       throw new Error(
-        "Biometric setup cancelled. Please try again and approve the biometric prompt."
+        "Biometric setup cancelled. Please try again and approve the biometric prompt.",
       );
     }
 
     const credentialId = Array.from(
-      new Uint8Array(credential.id as unknown as ArrayBuffer)
+      new Uint8Array(credential.id as unknown as ArrayBuffer),
     )
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
@@ -102,7 +102,7 @@ export async function verifyBiometric(): Promise<boolean> {
     const available = await isBiometricAvailable();
     if (!available) {
       throw new Error(
-        "Biometric authentication is not available on this device"
+        "Biometric authentication is not available on this device",
       );
     }
 
@@ -133,7 +133,7 @@ export async function verifyBiometric(): Promise<boolean> {
     };
 
     const assertion = (await navigator.credentials.get(
-      assertionOptions
+      assertionOptions,
     )) as PublicKeyCredential | null;
 
     if (!assertion) {

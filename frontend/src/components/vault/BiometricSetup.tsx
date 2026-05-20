@@ -1,11 +1,6 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  Fingerprint,
-  CheckCircle,
-  AlertCircle,
-  Loader,
-} from "lucide-react";
+import { Fingerprint, CheckCircle, AlertCircle, Loader } from "lucide-react";
 import {
   registerBiometric,
   isBiometricAvailable,
@@ -50,7 +45,7 @@ export function BiometricSetup({
       const available = await isBiometricAvailable();
       if (!available) {
         throw new Error(
-          "Biometric authentication is not available on this device"
+          "Biometric authentication is not available on this device",
         );
       }
 
@@ -103,7 +98,10 @@ export function BiometricSetup({
             <div className="flex flex-col items-center text-center">
               <div className="mb-4 p-3 bg-vault-elevated border border-vault-border rounded-lg">
                 {isRegistering ? (
-                  <Loader size={32} className="text-vault-accent animate-spin" />
+                  <Loader
+                    size={32}
+                    className="text-vault-accent animate-spin"
+                  />
                 ) : isRegistered ? (
                   <CheckCircle size={32} className="text-green-500" />
                 ) : error ? (
@@ -178,4 +176,3 @@ export function BiometricSetup({
     </AnimatePresence>
   );
 }
-

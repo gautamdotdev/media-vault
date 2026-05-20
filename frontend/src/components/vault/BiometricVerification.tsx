@@ -75,7 +75,10 @@ export function BiometricVerification({
             <div className="flex flex-col items-center text-center">
               <div className="mb-4 p-3 bg-vault-elevated border border-vault-border rounded-lg">
                 {isVerifying ? (
-                  <Loader size={32} className="text-vault-accent animate-spin" />
+                  <Loader
+                    size={32}
+                    className="text-vault-accent animate-spin"
+                  />
                 ) : error ? (
                   <AlertCircle size={32} className="text-red-500" />
                 ) : (
