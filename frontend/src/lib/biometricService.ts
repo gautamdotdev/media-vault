@@ -1,63 +1,92 @@
 /**
  * Biometric Authentication Service
- * Provides device biometric verification with PIN fallback
+ * Uses device's native biometric (fingerprint/Face ID)
+ * No PIN needed - verifies your existing device biometric
  */
 
-const BIOMETRIC_PIN_KEY = "vaultdrop-biometric-pin";
-const BIOMETRIC_REGISTERED_KEY = "vaultdrop-biometric-registered";
+const BIOMETRIC_ENABLED_KEY = "vaultdrop-biometric-enabled";
+const BIOMETRIC_CREDENTIAL_ID_KEY = "vaultdrop-biometric-credentialId";
 const BIOMETRIC_VERIFY_SESSION_KEY = "vaultdrop-biometric-session";
-const BIOMETRIC_VERIFY_TIMEOUT = 30000; // 30 seconds
-
-/**
- * Hash a PIN for storage (simple implementation)
- */
-function hashPin(pin: string): string {
-  let hash = 0;
-  for (let i = 0; i < pin.length; i++) {
-    const char = pin.charCodeAt(i);
-    hash = (hash << 5) - hash + char;
-    hash = hash & hash; // Convert to 32-bit integer
-  }
-  return Math.abs(hash).toString(16);
-}
 
 /**
  * Check if device supports WebAuthn/biometric
  */
 export async function isBiometricAvailable(): Promise<boolean> {
   try {
-    // Check for WebAuthn support
-    if (window.PublicKeyCredential) {
-      const available =
-        await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-      if (available) {
-        return true;
-      }
+    if (!window.PublicKeyCredential) {
+      return false;
     }
-    // Device supports PIN-based biometric verification
-    return true;
+
+    const available =
+      await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    return available;
   } catch (error) {
     console.error("Error checking biometric availability:", error);
-    return true; // Allow PIN-based verification anyway
+    return false;
   }
 }
 
 /**
- * Register device biometric with a PIN
+ * Register device biometric (one-time setup)
+ * Creates a credential using your device's existing biometric
  */
-export async function registerBiometric(pin: string): Promise<void> {
+export async function registerBiometric(): Promise<void> {
   try {
-    if (!pin || pin.length < 4) {
-      throw new Error("PIN must be at least 4 digits");
+    const available = await isBiometricAvailable();
+    if (!available) {
+      throw new Error(
+        "Biometric authentication is not available on this device"
+      );
     }
 
-    if (!/^\d+$/.test(pin)) {
-      throw new Error("PIN must contain only digits");
+    // Generate user ID
+    const userId = new Uint8Array(16);
+    crypto.getRandomValues(userId);
+
+    const credentialCreationOptions: CredentialCreationOptions = {
+      publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        rp: {
+          name: "VaultDrop",
+          id: window.location.hostname,
+        },
+        user: {
+          id: userId,
+          name: "vaultdrop-user",
+          displayName: "VaultDrop User",
+        },
+        pubKeyCredParams: [
+          { alg: -7, type: "public-key" },
+          { alg: -257, type: "public-key" },
+        ],
+        timeout: 60000,
+        attestation: "none",
+        authenticatorSelection: {
+          authenticatorAttachment: "platform",
+          userVerification: "required",
+          residentKey: "preferred",
+        },
+      },
+    };
+
+    const credential = (await navigator.credentials.create(
+      credentialCreationOptions
+    )) as PublicKeyCredential | null;
+
+    if (!credential) {
+      throw new Error(
+        "Biometric setup cancelled. Please try again and approve the biometric prompt."
+      );
     }
 
-    const pinHash = hashPin(pin);
-    localStorage.setItem(BIOMETRIC_PIN_KEY, pinHash);
-    localStorage.setItem(BIOMETRIC_REGISTERED_KEY, "true");
+    const credentialId = Array.from(
+      new Uint8Array(credential.id as unknown as ArrayBuffer)
+    )
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+
+    localStorage.setItem(BIOMETRIC_CREDENTIAL_ID_KEY, credentialId);
+    localStorage.setItem(BIOMETRIC_ENABLED_KEY, "true");
   } catch (error) {
     console.error("Biometric registration error:", error);
     throw error;
@@ -65,36 +94,57 @@ export async function registerBiometric(pin: string): Promise<void> {
 }
 
 /**
- * Verify biometric with PIN
- * Returns a verification token that expires after 30 seconds
+ * Verify biometric using your device's native authenticator
+ * Your fingerprint, Face ID, or Windows Hello
  */
-export async function verifyBiometric(pin: string): Promise<string> {
+export async function verifyBiometric(): Promise<boolean> {
   try {
-    const registered = isBiometricRegistered();
-    if (!registered) {
-      throw new Error("Biometric not registered. Please register first.");
+    const available = await isBiometricAvailable();
+    if (!available) {
+      throw new Error(
+        "Biometric authentication is not available on this device"
+      );
     }
 
-    const storedPin = localStorage.getItem(BIOMETRIC_PIN_KEY);
-    if (!storedPin) {
-      throw new Error("Biometric configuration error. Please re-register.");
+    const credentialId = localStorage.getItem(BIOMETRIC_CREDENTIAL_ID_KEY);
+    if (!credentialId) {
+      throw new Error("Biometric not set up. Please register first.");
     }
 
-    const pinHash = hashPin(pin);
-    if (pinHash !== storedPin) {
-      throw new Error("Invalid PIN. Please try again.");
+    // Convert hex string back to Uint8Array
+    const credIdArray = new Uint8Array(credentialId.length / 2);
+    for (let i = 0; i < credentialId.length; i += 2) {
+      credIdArray[i / 2] = parseInt(credentialId.substr(i, 2), 16);
     }
 
-    // Create a verification session token
+    const assertionOptions: CredentialRequestOptions = {
+      publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        allowCredentials: [
+          {
+            id: credIdArray,
+            type: "public-key",
+            transports: ["internal"],
+          },
+        ],
+        timeout: 60000,
+        userVerification: "required",
+      },
+    };
+
+    const assertion = (await navigator.credentials.get(
+      assertionOptions
+    )) as PublicKeyCredential | null;
+
+    if (!assertion) {
+      throw new Error("Biometric verification cancelled or failed");
+    }
+
+    // Create verification session
     const token = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     sessionStorage.setItem(BIOMETRIC_VERIFY_SESSION_KEY, token);
 
-    // Set expiration
-    setTimeout(() => {
-      sessionStorage.removeItem(BIOMETRIC_VERIFY_SESSION_KEY);
-    }, BIOMETRIC_VERIFY_TIMEOUT);
-
-    return token;
+    return true;
   } catch (error) {
     console.error("Biometric verification error:", error);
     throw error;
@@ -102,25 +152,18 @@ export async function verifyBiometric(pin: string): Promise<string> {
 }
 
 /**
- * Check if user has an active verification session
- */
-export function isVerificationActive(): boolean {
-  return !!sessionStorage.getItem(BIOMETRIC_VERIFY_SESSION_KEY);
-}
-
-/**
  * Check if biometric is registered for this device
  */
 export function isBiometricRegistered(): boolean {
-  return localStorage.getItem(BIOMETRIC_REGISTERED_KEY) === "true";
+  return localStorage.getItem(BIOMETRIC_ENABLED_KEY) === "true";
 }
 
 /**
  * Clear biometric registration
  */
 export function clearBiometricRegistration(): void {
-  localStorage.removeItem(BIOMETRIC_PIN_KEY);
-  localStorage.removeItem(BIOMETRIC_REGISTERED_KEY);
+  localStorage.removeItem(BIOMETRIC_CREDENTIAL_ID_KEY);
+  localStorage.removeItem(BIOMETRIC_ENABLED_KEY);
   sessionStorage.removeItem(BIOMETRIC_VERIFY_SESSION_KEY);
 }
 

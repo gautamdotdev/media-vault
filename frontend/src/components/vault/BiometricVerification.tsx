@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Fingerprint, AlertCircle, Loader, Eye, EyeOff } from "lucide-react";
-import { verifyBiometric, isBiometricRegistered } from "@/lib/biometricService";
+import { Fingerprint, AlertCircle, Loader } from "lucide-react";
+import { verifyBiometric } from "@/lib/biometricService";
 
 interface BiometricVerificationProps {
   open: boolean;
@@ -18,64 +18,34 @@ export function BiometricVerification({
 }: BiometricVerificationProps) {
   const [isVerifying, setIsVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pin, setPin] = useState("");
-  const [showPin, setShowPin] = useState(false);
-  const [attempts, setAttempts] = useState(0);
 
   useEffect(() => {
     if (open) {
-      setPin("");
-      setError(null);
-      setAttempts(0);
+      attemptVerification();
     }
   }, [open]);
 
-  const handleVerify = async () => {
+  const attemptVerification = async () => {
+    setIsVerifying(true);
     setError(null);
 
-    if (!pin) {
-      setError("Please enter your PIN");
-      return;
-    }
-
-    setIsVerifying(true);
-
     try {
-      const registered = isBiometricRegistered();
-      if (!registered) {
-        throw new Error("Biometric is not registered. Please register first.");
+      const verified = await verifyBiometric();
+      if (verified) {
+        setError(null);
+        onSuccess();
+        onOpenChange(false);
+      } else {
+        setError("Biometric verification failed. Please try again.");
+        onError("Verification failed");
       }
-
-      await verifyBiometric(pin);
-      setError(null);
-      setPin("");
-      onSuccess();
-      onOpenChange(false);
     } catch (err) {
       const errorMessage =
         err instanceof Error ? err.message : "Biometric verification failed";
       setError(errorMessage);
       onError(errorMessage);
-
-      const newAttempts = attempts + 1;
-      setAttempts(newAttempts);
-
-      if (newAttempts >= 3) {
-        setError("Too many failed attempts. Please try again later.");
-        setTimeout(() => {
-          onOpenChange(false);
-        }, 2000);
-      }
-
-      setPin("");
     } finally {
       setIsVerifying(false);
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !isVerifying && pin) {
-      handleVerify();
     }
   };
 
@@ -105,10 +75,7 @@ export function BiometricVerification({
             <div className="flex flex-col items-center text-center">
               <div className="mb-4 p-3 bg-vault-elevated border border-vault-border rounded-lg">
                 {isVerifying ? (
-                  <Loader
-                    size={32}
-                    className="text-vault-accent animate-spin"
-                  />
+                  <Loader size={32} className="text-vault-accent animate-spin" />
                 ) : error ? (
                   <AlertCircle size={32} className="text-red-500" />
                 ) : (
@@ -118,55 +85,20 @@ export function BiometricVerification({
 
               <h2 className="text-base font-semibold text-vault-text mb-1">
                 {isVerifying
-                  ? "Verifying PIN"
+                  ? "Verifying Your Biometric"
                   : error
                     ? "Verification Failed"
-                    : "Enter Your Security PIN"}
+                    : "Verify Your Fingerprint"}
               </h2>
 
               <p className="text-xs text-vault-muted mb-4">
                 {isVerifying
-                  ? "Please wait..."
+                  ? "Please place your finger on the scanner or look at the camera"
                   : error
                     ? error
-                    : "Enter your 4+ digit PIN to access this vault"}
+                    : "Use your device's biometric to access this vault"}
               </p>
             </div>
-
-            {!error || attempts < 3 ? (
-              <div className="space-y-3">
-                <div className="relative">
-                  <div className="flex gap-2">
-                    <input
-                      type={showPin ? "text" : "password"}
-                      value={pin}
-                      onChange={(e) => setPin(e.target.value)}
-                      onKeyDown={handleKeyDown}
-                      placeholder="Enter PIN"
-                      maxLength={12}
-                      inputMode="numeric"
-                      disabled={isVerifying}
-                      autoFocus
-                      className="flex-1 px-3 py-2 text-sm bg-vault-elevated border border-vault-border text-vault-text placeholder:text-vault-muted focus:border-vault-accent focus:outline-none transition-colors"
-                    />
-                    <button
-                      onClick={() => setShowPin(!showPin)}
-                      disabled={isVerifying}
-                      className="px-3 py-2 text-vault-muted hover:bg-vault-elevated border border-vault-border transition-colors disabled:opacity-50"
-                      type="button"
-                    >
-                      {showPin ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </div>
-                </div>
-
-                {attempts > 0 && attempts < 3 && (
-                  <p className="text-xs text-yellow-400">
-                    {3 - attempts} attempts remaining
-                  </p>
-                )}
-              </div>
-            ) : null}
 
             <div className="flex gap-2 pt-2">
               <button
@@ -176,10 +108,10 @@ export function BiometricVerification({
               >
                 Cancel
               </button>
-              {(!error || attempts < 3) && (
+              {error && (
                 <button
-                  onClick={handleVerify}
-                  disabled={isVerifying || !pin}
+                  onClick={attemptVerification}
+                  disabled={isVerifying}
                   className="flex-1 px-4 py-2 text-sm bg-vault-accent text-vault-bg font-medium hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                   {isVerifying ? (
@@ -188,7 +120,7 @@ export function BiometricVerification({
                       Verifying...
                     </>
                   ) : (
-                    "Verify"
+                    "Try Again"
                   )}
                 </button>
               )}
