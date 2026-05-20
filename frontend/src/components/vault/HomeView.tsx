@@ -25,7 +25,7 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
   const [bioVerificationOpen, setBioVerificationOpen] = useState(false);
   const [bioSetupOpen, setBioSetupOpen] = useState(false);
   const [pendingVaultId, setPendingVaultId] = useState<string | null>(null);
-  const { toast } = useToast();
+  const { showToast } = useToast();
 
   const vaultEntries = Object.entries(vaults).filter(([id, v]) => {
     if (!search) return true;
@@ -150,11 +150,7 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
           }
         }}
         onError={(error) => {
-          toast({
-            title: "Verification Failed",
-            description: error,
-            variant: "destructive",
-          });
+          showToast("error", `Verification Failed: ${error}`);
           setPendingVaultId(null);
         }}
       />
@@ -163,10 +159,7 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
         open={bioSetupOpen}
         onOpenChange={setBioSetupOpen}
         onSuccess={() => {
-          toast({
-            title: "Success",
-            description: "Fingerprint registered successfully",
-          });
+          showToast("success", "Fingerprint registered successfully");
         }}
       />
     </div>

@@ -83,7 +83,9 @@ export async function registerBiometric(): Promise<void> {
       throw new Error("Failed to create biometric credential");
     }
 
-    const credentialId = Array.from(new Uint8Array(credential.id))
+    const credentialId = Array.from(
+      new Uint8Array(credential.id as unknown as ArrayBuffer),
+    )
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
 

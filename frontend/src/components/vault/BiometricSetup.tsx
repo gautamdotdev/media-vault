@@ -1,12 +1,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  Fingerprint,
-  CheckCircle,
-  AlertCircle,
-  Loader,
-  Settings,
-} from "lucide-react";
+import { Fingerprint, CheckCircle, AlertCircle, Loader } from "lucide-react";
 import {
   registerBiometric,
   isBiometricAvailable,
