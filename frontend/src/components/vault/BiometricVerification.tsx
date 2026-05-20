@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Fingerprint, AlertCircle, Loader } from "lucide-react";
-import { verifyBiometric } from "@/lib/biometricService";
+import { verifyDeviceBiometric } from "@/lib/biometricService";
 
 interface BiometricVerificationProps {
   open: boolean;
@@ -34,7 +34,7 @@ export function BiometricVerification({
     setError(null);
 
     try {
-      const verified = await verifyBiometric();
+      const verified = await verifyDeviceBiometric();
       if (verified) {
         setError(null);
         onSuccess();

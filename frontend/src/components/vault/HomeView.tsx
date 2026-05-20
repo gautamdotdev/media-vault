@@ -1,17 +1,7 @@
 import { useState } from "react";
-import {
-  Search,
-  X,
-  Lock,
-  ChevronRight,
-  Plus,
-  Unlock,
-  Settings,
-} from "lucide-react";
+import { Search, X, Lock, ChevronRight, Plus, Unlock } from "lucide-react";
 import { BiometricVerification } from "./BiometricVerification";
-import { BiometricSetup } from "./BiometricSetup";
 import { useToast } from "./Toast";
-import { isBiometricRegistered } from "@/lib/biometricService";
 import type { VaultMap, ViewState } from "./types";
 
 interface HomeViewProps {
@@ -24,7 +14,6 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [bioVerificationOpen, setBioVerificationOpen] = useState(false);
-  const [bioSetupOpen, setBioSetupOpen] = useState(false);
   const [pendingVaultId, setPendingVaultId] = useState<string | null>(null);
   const { showToast } = useToast();
 
@@ -47,13 +36,6 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
             className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors"
           >
             <Search size={18} />
-          </button>
-          <button
-            onClick={() => setBioSetupOpen(true)}
-            className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors"
-            title="Setup Fingerprint"
-          >
-            <Settings size={18} />
           </button>
           <button
             onClick={() => onNavigate("access")}
@@ -155,25 +137,10 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
           setPendingVaultId(null);
         }}
       />
-
-      <BiometricSetup
-        open={bioSetupOpen}
-        onOpenChange={setBioSetupOpen}
-        onSuccess={() => {
-          showToast("success", "Fingerprint registered successfully");
-        }}
-      />
     </div>
   );
 
   function handleVaultClick(id: string) {
-    // Check if biometric is registered
-    if (!isBiometricRegistered()) {
-      showToast("error", "Please set up biometric first");
-      setBioSetupOpen(true);
-      return;
-    }
-
     setPendingVaultId(id);
     setBioVerificationOpen(true);
   }
