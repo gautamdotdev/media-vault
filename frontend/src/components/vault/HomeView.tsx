@@ -1,6 +1,17 @@
-import { useState } from 'react';
-import { Search, X, Lock, ChevronRight, Plus, Unlock } from 'lucide-react';
-import type { VaultMap, ViewState } from './types';
+import { useState } from "react";
+import {
+  Search,
+  X,
+  Lock,
+  ChevronRight,
+  Plus,
+  Unlock,
+  Settings,
+} from "lucide-react";
+import { BiometricVerification } from "./BiometricVerification";
+import { BiometricSetup } from "./BiometricSetup";
+import { useToast } from "./Toast";
+import type { VaultMap, ViewState } from "./types";
 
 interface HomeViewProps {
   vaults: VaultMap;
@@ -9,8 +20,12 @@ interface HomeViewProps {
 }
 
 export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [bioVerificationOpen, setBioVerificationOpen] = useState(false);
+  const [bioSetupOpen, setBioSetupOpen] = useState(false);
+  const [pendingVaultId, setPendingVaultId] = useState<string | null>(null);
+  const { toast } = useToast();
 
   const vaultEntries = Object.entries(vaults).filter(([id, v]) => {
     if (!search) return true;
@@ -22,7 +37,9 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
     <div className="flex flex-col h-full">
       {/* Top bar */}
       <div className="flex items-center justify-between px-4 h-14 border-b border-vault-border">
-        <span className="text-sm font-semibold tracking-tight text-vault-text">VaultDrop</span>
+        <span className="text-sm font-semibold tracking-tight text-vault-text">
+          VaultDrop
+        </span>
         <div className="flex items-center gap-1">
           <button
             onClick={() => setSearchOpen(!searchOpen)}
@@ -31,13 +48,20 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
             <Search size={18} />
           </button>
           <button
-            onClick={() => onNavigate('access')}
+            onClick={() => setBioSetupOpen(true)}
+            className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors"
+            title="Setup Fingerprint"
+          >
+            <Settings size={18} />
+          </button>
+          <button
+            onClick={() => onNavigate("access")}
             className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors"
           >
             <Unlock size={18} />
           </button>
           <button
-            onClick={() => onNavigate('create')}
+            onClick={() => onNavigate("create")}
             className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors"
           >
             <Plus size={18} />
@@ -48,16 +72,22 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
       {searchOpen && (
         <div className="px-4 py-3 border-b border-vault-border">
           <div className="relative">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-vault-muted" />
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-vault-muted"
+            />
             <input
               autoFocus
               value={search}
-              onChange={e => setSearch(e.target.value)}
+              onChange={(e) => setSearch(e.target.value)}
               placeholder="Search vaults..."
               className="w-full pl-9 pr-9 py-2 bg-vault-elevated border border-vault-border text-vault-text text-sm placeholder:text-vault-muted focus:border-vault-muted focus:outline-none transition-colors"
             />
             {search && (
-              <button onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-vault-muted">
+              <button
+                onClick={() => setSearch("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-vault-muted"
+              >
                 <X size={14} />
               </button>
             )}
@@ -72,7 +102,7 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
             <Lock size={24} className="text-vault-muted mb-4" />
             <p className="text-sm text-vault-muted">No vaults yet</p>
             <button
-              onClick={() => onNavigate('create')}
+              onClick={() => onNavigate("create")}
               className="mt-4 px-4 py-2 text-sm bg-vault-accent text-vault-bg font-medium hover:opacity-90 transition-opacity"
             >
               Create vault
@@ -85,23 +115,65 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
               return (
                 <button
                   key={id}
-                  onClick={() => onOpenVault(id)}
+                  onClick={() => handleVaultClick(id)}
                   className="w-full flex items-center gap-3 px-4 py-3.5 border-b border-vault-border hover:bg-vault-elevated transition-colors text-left"
                 >
                   <div className="w-10 h-10 bg-vault-elevated border border-vault-border flex items-center justify-center flex-shrink-0">
                     <Lock size={16} className="text-vault-muted" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <span className="text-sm font-medium text-vault-text block truncate">{vault.name}</span>
-                    <span className="text-xs text-vault-muted">{totalItems} {totalItems === 1 ? 'item' : 'items'}</span>
+                    <span className="text-sm font-medium text-vault-text block truncate">
+                      {vault.name}
+                    </span>
+                    <span className="text-xs text-vault-muted">
+                      {totalItems} {totalItems === 1 ? "item" : "items"}
+                    </span>
                   </div>
-                  <ChevronRight size={16} className="text-vault-muted flex-shrink-0" />
+                  <ChevronRight
+                    size={16}
+                    className="text-vault-muted flex-shrink-0"
+                  />
                 </button>
               );
             })}
           </div>
         )}
       </div>
+
+      <BiometricVerification
+        open={bioVerificationOpen}
+        onOpenChange={setBioVerificationOpen}
+        onSuccess={() => {
+          if (pendingVaultId) {
+            onOpenVault(pendingVaultId);
+            setPendingVaultId(null);
+          }
+        }}
+        onError={(error) => {
+          toast({
+            title: "Verification Failed",
+            description: error,
+            variant: "destructive",
+          });
+          setPendingVaultId(null);
+        }}
+      />
+
+      <BiometricSetup
+        open={bioSetupOpen}
+        onOpenChange={setBioSetupOpen}
+        onSuccess={() => {
+          toast({
+            title: "Success",
+            description: "Fingerprint registered successfully",
+          });
+        }}
+      />
     </div>
   );
+
+  function handleVaultClick(id: string) {
+    setPendingVaultId(id);
+    setBioVerificationOpen(true);
+  }
 }
