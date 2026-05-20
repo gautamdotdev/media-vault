@@ -1,6 +1,7 @@
 import cors from "cors";
 import express from "express";
 import { vaultRoutes } from "./routes/vaultRoutes.js";
+import { biometricRoutes } from "./routes/biometricRoutes.js";
 import { dbMiddleware } from "./middleware/dbMiddleware.js";
 import { errorMiddleware, notFound } from "./middleware/errorMiddleware.js";
 import mongoose from "mongoose";
@@ -35,6 +36,7 @@ app.get("/health", (_req, res) => {
 // API Routes
 app.use("/api", dbMiddleware); // Ensure DB connection for all API routes
 app.use("/api", vaultRoutes);
+app.use("/api/biometric", biometricRoutes);
 
 // 404 handler
 app.use(notFound);

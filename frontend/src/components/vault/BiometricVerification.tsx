@@ -21,7 +21,11 @@ export function BiometricVerification({
 
   useEffect(() => {
     if (open) {
-      attemptVerification();
+      // Small delay to ensure modal is fully rendered before prompting
+      const timer = setTimeout(() => {
+        attemptVerification();
+      }, 300);
+      return () => clearTimeout(timer);
     }
   }, [open]);
 

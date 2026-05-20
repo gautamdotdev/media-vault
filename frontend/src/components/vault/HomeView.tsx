@@ -11,6 +11,7 @@ import {
 import { BiometricVerification } from "./BiometricVerification";
 import { BiometricSetup } from "./BiometricSetup";
 import { useToast } from "./Toast";
+import { isBiometricRegistered } from "@/lib/biometricService";
 import type { VaultMap, ViewState } from "./types";
 
 interface HomeViewProps {
@@ -166,6 +167,13 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
   );
 
   function handleVaultClick(id: string) {
+    // Check if biometric is registered
+    if (!isBiometricRegistered()) {
+      showToast("error", "Please set up biometric first");
+      setBioSetupOpen(true);
+      return;
+    }
+
     setPendingVaultId(id);
     setBioVerificationOpen(true);
   }

@@ -63,10 +63,19 @@ export function BiometricSetup({
     }
   };
 
-  const handleClear = () => {
-    clearBiometricRegistration();
-    setIsRegistered(false);
-    setError(null);
+  const handleClear = async () => {
+    try {
+      setIsRegistering(true);
+      await clearBiometricRegistration();
+      setIsRegistered(false);
+      setError(null);
+    } catch (err) {
+      const errorMessage =
+        err instanceof Error ? err.message : "Failed to clear biometric";
+      setError(errorMessage);
+    } finally {
+      setIsRegistering(false);
+    }
   };
 
   return (
