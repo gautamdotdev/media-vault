@@ -1,4 +1,4 @@
-import type { Vault, VaultMap } from "@/components/vault/types";
+import type { Vault, VaultMap, MediaItem } from "@/components/vault/types";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
@@ -10,6 +10,27 @@ const request = async <T>(url: string, init?: RequestInit): Promise<T> => {
   }
   return response.json();
 };
+
+export interface UploadSignatureResponse {
+  signature: string;
+  timestamp: number;
+  api_key: string;
+  cloud_name: string;
+  folder: string;
+  resource_type: string;
+}
+
+export interface UploadedMediaItem {
+  id: string;
+  type: 'image' | 'video';
+  name: string;
+  size: string;
+  date: string;
+  url: string;
+  public_id: string;
+  duration?: string;
+  cloudinaryPublicId: string;
+}
 
 export const api = {
   async getVaults(ids: string[]): Promise<VaultMap> {
@@ -46,12 +67,63 @@ export const api = {
     return data.vault;
   },
 
+  async getUploadSignature(payload: { folder?: string; resourceType?: string }): Promise<UploadSignatureResponse> {
+    return request<UploadSignatureResponse>("/api/uploads/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async addMediaToVault(vaultId: string, media: UploadedMediaItem[]): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/media`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ media }),
+    });
+    return data.vault;
+  },
+
+  async getVaultMedia(
+    vaultId: string,
+    params: { page?: number; limit?: number; filter?: string; sort?: string; search?: string } = {}
+  ): Promise<{ media: MediaItem[]; pagination: { page: number; limit: number; total: number; totalPages: number; hasMore: boolean } }> {
+    const query = new URLSearchParams();
+    if (params.page) query.set('page', params.page.toString());
+    if (params.limit) query.set('limit', params.limit.toString());
+    if (params.filter) query.set('filter', params.filter);
+    if (params.sort) query.set('sort', params.sort);
+    if (params.search) query.set('search', params.search);
+    
+    const data = await request<{ 
+      media: MediaItem[]; 
+      pagination: { page: number; limit: number; total: number; totalPages: number; hasMore: boolean } 
+    }>(`/api/vaults/${vaultId}/media?${query.toString()}`);
+    return data;
+  },
+
+  async getSharedVaultMedia(
+    shareCode: string,
+    params: { page?: number; limit?: number; filter?: string; search?: string } = {}
+  ): Promise<{ media: MediaItem[]; pagination: { page: number; limit: number; total: number; totalPages: number; hasMore: boolean } }> {
+    const query = new URLSearchParams();
+    if (params.page) query.set('page', params.page.toString());
+    if (params.limit) query.set('limit', params.limit.toString());
+    if (params.filter) query.set('filter', params.filter);
+    if (params.search) query.set('search', params.search);
+    
+    const data = await request<{ 
+      media: MediaItem[]; 
+      pagination: { page: number; limit: number; total: number; totalPages: number; hasMore: boolean } 
+    }>(`/api/public/vault/${shareCode}/media?${query.toString()}`);
+    return data;
+  },
+
   async uploadMedia(
     vaultId: string,
     files: File[],
     onProgress?: (fileIndex: number, percent: number, bytesLoaded: number, bytesTotal: number) => void,
   ): Promise<Vault> {
-    /** Upload a single file with retry support */
     const uploadOne = (file: File, index: number, attempt = 0): Promise<Vault> =>
       new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -75,14 +147,12 @@ export const api = {
               reject(new Error("Failed to parse response"));
             }
           } else {
-            // Parse JSON error body from the server for a user-friendly message
             let errMsg = xhr.statusText || `Upload failed (HTTP ${xhr.status})`;
             try {
               const errData = JSON.parse(xhr.responseText);
               if (errData.message) errMsg = errData.message;
             } catch { /* ignore parse failures */ }
 
-            // Don't retry client errors (4xx) — they'll always fail
             const isClientError = xhr.status >= 400 && xhr.status < 500;
             if (attempt < 1 && !isClientError) {
               setTimeout(() => uploadOne(file, index, attempt + 1).then(resolve, reject), 1500);
@@ -104,10 +174,7 @@ export const api = {
         xhr.send(formData);
       });
 
-    // Upload all files concurrently and return the last vault state (most up-to-date after all uploads)
     const results = await Promise.all(files.map((file, idx) => uploadOne(file, idx)));
-    // The last resolved vault will have all previously uploaded items since the server appends them;
-    // however since uploads are concurrent we can't guarantee order. Merge all media from all results.
     const allMedia = results.flatMap((v) => v.media);
     const seen = new Set<string>();
     const mergedMedia = allMedia.filter((m) => {
@@ -117,7 +184,6 @@ export const api = {
     });
     return { ...results[results.length - 1], media: mergedMedia };
   },
-
 
   async toggleStar(vaultId: string, mediaId: string): Promise<Vault> {
     const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/media/${mediaId}/star`, {

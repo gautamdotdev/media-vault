@@ -11,6 +11,7 @@ import {
   normalizeSharedVault,
 } from "../utils/vault.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import crypto from "crypto";
 
 // @desc    Get health status
 // @route   GET /api/health
@@ -93,6 +94,114 @@ export const accessVault = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Get vault media with pagination
+// @route   GET /api/vaults/:vaultId/media
+export const getVaultMedia = asyncHandler(async (req, res) => {
+  const { vaultId } = req.params;
+  const page = parseInt(req.query.page) || 1;
+  const limit = parseInt(req.query.limit) || 20;
+  const filter = req.query.filter || 'all';
+  const sort = req.query.sort || 'newest';
+  const search = req.query.search || '';
+
+  const vault = await Vault.findOne({ vaultId });
+  if (!vault) {
+    res.status(404);
+    throw new Error("Vault not found");
+  }
+
+  let media = [...vault.media];
+
+  // Apply filter
+  if (filter === 'images') media = media.filter(m => m.type === 'image');
+  else if (filter === 'videos') media = media.filter(m => m.type === 'video');
+  else if (filter === 'starred') media = media.filter(m => m.starred);
+
+  // Apply search
+  if (search) {
+    const q = search.toLowerCase();
+    media = media.filter(m => m.name.toLowerCase().includes(q));
+  }
+
+  // Apply sort
+  switch (sort) {
+    case 'newest':
+      media.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      break;
+    case 'oldest':
+      media.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+      break;
+    case 'name':
+      media.sort((a, b) => a.name.localeCompare(b.name));
+      break;
+    case 'size':
+      media.sort((a, b) => parseFloat(b.size) - parseFloat(a.size));
+      break;
+  }
+
+  const total = media.length;
+  const totalPages = Math.ceil(total / limit);
+  const start = (page - 1) * limit;
+  const paginatedMedia = media.slice(start, start + limit);
+
+  res.json({
+    success: true,
+    media: paginatedMedia,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasMore: page < totalPages,
+    },
+  });
+});
+
+// @desc    Get vault media for shared vault with pagination
+// @route   GET /api/public/vault/:shareCode/media
+export const getSharedVaultMedia = asyncHandler(async (req, res) => {
+  const { shareCode } = req.params;
+  const page = parseInt(req.query.page) || 1;
+  const limit = parseInt(req.query.limit) || 20;
+  const filter = req.query.filter || 'all';
+  const search = req.query.search || '';
+
+  const vault = await Vault.findOne({ shareCode, shareEnabled: true });
+
+  if (!vault) {
+    res.status(404);
+    throw new Error("Shared vault not found or link expired");
+  }
+
+  let media = [...vault.media];
+
+  if (filter === 'images') media = media.filter(m => m.type === 'image');
+  else if (filter === 'videos') media = media.filter(m => m.type === 'video');
+  else if (filter === 'starred') media = media.filter(m => m.starred);
+
+  if (search) {
+    const q = search.toLowerCase();
+    media = media.filter(m => m.name.toLowerCase().includes(q));
+  }
+
+  const total = media.length;
+  const totalPages = Math.ceil(total / limit);
+  const start = (page - 1) * limit;
+  const paginatedMedia = media.slice(start, start + limit);
+
+  res.json({
+    success: true,
+    media: paginatedMedia,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasMore: page < totalPages,
+    },
+  });
+});
+
 // @desc    Update vault details
 // @route   PUT /api/vaults/:vaultId
 export const updateVault = asyncHandler(async (req, res) => {
@@ -131,44 +240,97 @@ export const updateVault = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Upload media to a vault
+// @desc    Upload media to a vault (direct Cloudinary upload)
 // @route   POST /api/vaults/:vaultId/media
 export const uploadMedia = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
+  const { media } = req.body;
 
-  // Quick existence check (no version stamp read)
   const exists = await Vault.exists({ vaultId });
   if (!exists) {
     res.status(404);
     throw new Error("Vault not found");
   }
 
-  const files = req.files || [];
-  if (!files.length) {
+  if (!media || !Array.isArray(media) || !media.length) {
     res.status(400);
-    throw new Error("No files uploaded");
+    throw new Error("No media data provided");
   }
 
-  // Upload to Cloudinary first (outside of any DB transaction)
-  const uploads = await Promise.all(
-    files.map((file) => uploadFileToCloudinary(file, vaultId)),
-  );
+  // Validate media items
+  const validMedia = media.map((m) => ({
+    _id: m.id || crypto.randomUUID(),
+    type: m.type,
+    name: m.name,
+    size: m.size,
+    date: m.date || new Date().toISOString(),
+    starred: false,
+    url: m.url,
+    duration: m.duration,
+    cloudinaryPublicId: m.public_id,
+  }));
 
-  // Atomic prepend — does NOT read __v, so parallel requests never conflict
+  // Atomic prepend
   const updated = await Vault.findOneAndUpdate(
     { vaultId },
-    { $push: { media: { $each: uploads, $position: 0 } } },
+    { $push: { media: { $each: validMedia, $position: 0 } } },
     { new: true },
   );
 
   if (!updated) {
     res.status(404);
-    throw new Error("Vault not found after upload");
+    throw new Error("Vault not found after media update");
   }
 
   res.json({
     success: true,
     vault: normalizeVault(updated),
+  });
+});
+
+// @desc    Get Cloudinary signed upload signature
+// @route   POST /api/uploads/sign
+export const getUploadSignature = asyncHandler(async (req, res) => {
+  const { folder = "vaults", resourceType = "auto" } = req.body;
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+  const apiKey = process.env.CLOUDINARY_API_KEY;
+  const apiSecret = process.env.CLOUDINARY_API_SECRET;
+
+  if (!cloudName || !apiKey || !apiSecret) {
+    res.status(500);
+    throw new Error("Cloudinary configuration missing");
+  }
+
+  // Create signature
+  const paramsToSign = {
+    timestamp,
+    folder,
+    resource_type: resourceType,
+    quality: "auto",
+    fetch_format: "auto",
+  };
+
+  // Sort params alphabetically and create signature string
+  const sortedParams = Object.keys(paramsToSign)
+    .sort()
+    .map((key) => `${key}=${paramsToSign[key]}`)
+    .join("&");
+
+  const signature = crypto
+    .createHash("sha1")
+    .update(sortedParams + apiSecret)
+    .digest("hex");
+
+  res.json({
+    success: true,
+    signature,
+    timestamp,
+    api_key: apiKey,
+    cloud_name: cloudName,
+    folder,
+    resource_type: resourceType,
   });
 });
 
@@ -324,5 +486,27 @@ export const getSharedVault = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     vault: normalizeSharedVault(vault),
+  });
+});
+
+// @desc    Batch sync multiple vaults
+// @route   POST /api/vaults/batch-sync
+export const batchSyncVaults = asyncHandler(async (req, res) => {
+  const { vaultIds } = req.body;
+
+  if (!vaultIds || !Array.isArray(vaultIds) || vaultIds.length === 0) {
+    res.status(400);
+    throw new Error("vaultIds array is required");
+  }
+
+  const vaults = await Vault.find({ vaultId: { $in: vaultIds } });
+  const vaultMap = {};
+  vaults.forEach((v) => {
+    vaultMap[v.vaultId] = normalizeVault(v);
+  });
+
+  res.json({
+    success: true,
+    vaults: vaultMap,
   });
 });

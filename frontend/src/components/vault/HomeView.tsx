@@ -2,15 +2,17 @@ import { useState } from "react";
 import { Search, X, Lock, ChevronRight, Plus, Unlock } from "lucide-react";
 import { BiometricVerification } from "./BiometricVerification";
 import { useToast } from "./Toast";
+import { VaultCardSkeleton } from "./Skeletons";
 import type { VaultMap, ViewState } from "./types";
 
 interface HomeViewProps {
   vaults: VaultMap;
   onOpenVault: (id: string) => void;
   onNavigate: (view: ViewState) => void;
+  isLoading?: boolean;
 }
 
-export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
+export function HomeView({ vaults, onOpenVault, onNavigate, isLoading }: HomeViewProps) {
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [bioVerificationOpen, setBioVerificationOpen] = useState(false);
@@ -80,7 +82,13 @@ export function HomeView({ vaults, onOpenVault, onNavigate }: HomeViewProps) {
 
       {/* Vault list */}
       <div className="flex-1 overflow-y-auto">
-        {vaultEntries.length === 0 ? (
+        {isLoading ? (
+          <div className="px-4 py-4 space-y-1">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <VaultCardSkeleton key={i} />
+            ))}
+          </div>
+        ) : vaultEntries.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 px-6 text-center">
             <Lock size={24} className="text-vault-muted mb-4" />
             <p className="text-sm text-vault-muted">No vaults yet</p>

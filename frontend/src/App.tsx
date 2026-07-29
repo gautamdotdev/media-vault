@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Routes, Route, useNavigate, useLocation, Navigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { HomeView } from '@/components/vault/HomeView';
@@ -8,11 +8,13 @@ import { VaultInteriorView } from '@/components/vault/VaultInteriorView';
 import { SharedVaultView } from '@/components/vault/SharedVaultView';
 import { ToastProvider } from '@/components/vault/Toast';
 import { api } from '@/lib/api';
-import type { VaultMap } from '@/components/vault/types';
+import { db, initDB } from '@/lib/db';
+import { queueOperation, syncAllVaultsFromServer } from '@/lib/sync';
+import type { VaultMap, Vault } from '@/components/vault/types';
+import { NetworkStatusIndicator, OfflineBanner } from '@/components/NetworkStatusIndicator';
 import './App.css';
 
-const KNOWN_VAULT_IDS_KEY = 'vaultdrop-known-vault-ids';
-const UNLOCKED_PASSWORDS_KEY = 'vaultdrop-unlocked-passwords';
+const THEME_KEY = 'vaultdrop-theme';
 
 export default function App() {
   const navigate = useNavigate();
@@ -23,109 +25,219 @@ export default function App() {
   const [unlockedPasswords, setUnlockedPasswords] = useState<Record<string, string>>({});
   const [isLoading, setIsLoading] = useState(true);
 
-  // Initialize from localStorage and load vaults
   useEffect(() => {
     const init = async () => {
       setIsLoading(true);
-      
-      const savedTheme = localStorage.getItem('vaultdrop-theme');
+      await initDB();
+
+      const savedTheme = localStorage.getItem(THEME_KEY);
       if (savedTheme) setTheme(savedTheme);
 
-      // Load known vaults
-      const savedVaultIds = localStorage.getItem(KNOWN_VAULT_IDS_KEY);
+      const savedVaultIds = await db.getSetting('knownVaultIds');
       let vaultIds: string[] = [];
-      if (savedVaultIds) {
-        try {
-          const parsed = JSON.parse(savedVaultIds);
-          if (Array.isArray(parsed)) {
-            vaultIds = parsed.filter((item): item is string => typeof item === 'string');
-            setKnownVaultIds(vaultIds);
-          }
-        } catch (error) { console.error(error); }
+      if (savedVaultIds && Array.isArray(savedVaultIds)) {
+        vaultIds = savedVaultIds.filter((item): item is string => typeof item === 'string');
+        setKnownVaultIds(vaultIds);
       }
 
-      // Load unlocked passwords
-      const savedPasswords = localStorage.getItem(UNLOCKED_PASSWORDS_KEY);
+      const savedPasswords = await db.getSetting('unlockedPasswords');
       let passwords: Record<string, string> = {};
-      if (savedPasswords) {
-        try {
-          passwords = JSON.parse(savedPasswords);
-          setUnlockedPasswords(passwords);
-        } catch (error) { console.error(error); }
+      if (savedPasswords && typeof savedPasswords === 'object') {
+        passwords = savedPasswords;
+        setUnlockedPasswords(passwords);
       }
 
-      // If we have known vaults, fetch them
       if (vaultIds.length > 0) {
         try {
-          const basicVaults = await api.getVaults(vaultIds);
-          const updatedVaults = { ...basicVaults };
-          
-          for (const id of vaultIds) {
-            const password = passwords[id];
-            if (password) {
-              try {
-                const fullVault = await api.accessVault(id, password);
-                updatedVaults[id] = fullVault;
-              } catch (err) {
-                console.error(`Failed to re-unlock vault ${id}:`, err);
-                delete passwords[id];
-                localStorage.setItem(UNLOCKED_PASSWORDS_KEY, JSON.stringify(passwords));
-                setUnlockedPasswords({ ...passwords });
-              }
-            }
+          const storedVaults = await db.getVaults();
+          const storedVaultMap: VaultMap = {};
+          Object.values(storedVaults).forEach(v => { storedVaultMap[v.id] = v; });
+          setVaults(storedVaultMap);
+
+          const syncedVaults = await syncAllVaultsFromServer(vaultIds, passwords);
+          if (syncedVaults.length > 0) {
+            const mergedVaults = { ...storedVaultMap };
+            syncedVaults.forEach(v => { mergedVaults[v.id] = v; });
+            setVaults(mergedVaults);
+            await db.saveVaults(mergedVaults);
           }
-          setVaults(updatedVaults);
         } catch (err) {
           console.error('Failed to load vaults during init:', err);
+          const basicVaults = await db.getVaults();
+          const vaultMap: VaultMap = {};
+          Object.values(basicVaults).forEach(v => { vaultMap[v.id] = v; });
+          setVaults(vaultMap);
         }
+      } else {
+        const storedVaults = await db.getVaults();
+        const vaultMap: VaultMap = {};
+        Object.values(storedVaults).forEach(v => { vaultMap[v.id] = v; });
+        setVaults(vaultMap);
       }
-      
+
       setIsLoading(false);
     };
 
     init();
   }, []);
 
-  // Save changes to localStorage
   useEffect(() => {
     document.documentElement.className = theme;
-    localStorage.setItem('vaultdrop-theme', theme);
+    localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem(KNOWN_VAULT_IDS_KEY, JSON.stringify(knownVaultIds));
+    db.setSetting('knownVaultIds', knownVaultIds);
   }, [knownVaultIds]);
 
   useEffect(() => {
-    localStorage.setItem(UNLOCKED_PASSWORDS_KEY, JSON.stringify(unlockedPasswords));
+    db.setSetting('unlockedPasswords', unlockedPasswords);
   }, [unlockedPasswords]);
 
-  const rememberVault = (id: string, password?: string) => {
+  const rememberVault = useCallback((id: string, password?: string) => {
     setKnownVaultIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     if (password) {
-      setUnlockedPasswords(prev => ({ ...prev, [id]: password }));
+      setUnlockedPasswords((prev) => ({ ...prev, [id]: password }));
     }
-  };
+  }, []);
 
-  const handleOpenVault = async (id: string, password?: string) => {
+  const handleOpenVault = useCallback(async (id: string, password?: string) => {
     if (password) {
       const unlocked = await api.accessVault(id, password);
       setVaults((prev) => ({ ...prev, [id]: unlocked }));
+      await db.saveVault(unlocked);
       rememberVault(id, password);
     }
     navigate(`/vault/${id}`);
-  };
+  }, [rememberVault]);
 
-  const handleLock = (id?: string) => {
+  const handleLock = useCallback((id?: string) => {
     if (id) {
-      setUnlockedPasswords(prev => {
+      setUnlockedPasswords((prev) => {
         const next = { ...prev };
         delete next[id];
         return next;
       });
     }
     navigate('/');
-  };
+  }, []);
+
+  const handleRevokeAccess = useCallback(async (id: string) => {
+    setKnownVaultIds((prev) => prev.filter((vid) => vid !== id));
+    setUnlockedPasswords((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    await db.deleteVault(id);
+    navigate('/');
+  }, []);
+
+  const handleRefresh = useCallback(async (id: string) => {
+    const password = unlockedPasswords[id];
+    if (!password) return;
+    const refreshed = await api.accessVault(id, password);
+    setVaults((prev) => ({ ...prev, [id]: refreshed }));
+    await db.saveVault(refreshed);
+  }, [unlockedPasswords]);
+
+  const handleUpdateVault = useCallback(async (id: string, vault: Vault) => {
+    let saved: Vault;
+    if (navigator.onLine) {
+      saved = await api.saveVault(id, vault);
+    } else {
+      saved = vault;
+      await queueOperation('update', id, vault);
+    }
+    setVaults((prev) => ({ ...prev, [id]: saved }));
+    await db.saveVault(saved);
+  }, []);
+
+  const handleDeleteVault = useCallback(async (id: string) => {
+    if (navigator.onLine) {
+      await api.deleteVault(id);
+    } else {
+      await queueOperation('delete', id, {});
+    }
+    setVaults((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    await db.deleteVault(id);
+    setKnownVaultIds((prev) => prev.filter((vid) => vid !== id));
+    setUnlockedPasswords((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    navigate('/');
+  }, []);
+
+  const handleClearAllMedia = useCallback(async (id: string) => {
+    let cleared: Vault;
+    if (navigator.onLine) {
+      cleared = await api.clearAllMedia(id);
+    } else {
+      const current = vaults[id];
+      if (!current) return;
+      cleared = { ...current, media: [] };
+      await queueOperation('clear-media', id, {});
+    }
+    setVaults((prev) => ({ ...prev, [id]: cleared }));
+    await db.saveVault(cleared);
+  }, [vaults]);
+
+  const handleRemoveMedia = useCallback(async (id: string, mediaIds: string[]) => {
+    let updated: Vault;
+    if (navigator.onLine) {
+      updated = await api.removeMedia(id, mediaIds);
+    } else {
+      const current = vaults[id];
+      if (!current) return;
+      updated = { ...current, media: current.media.filter((m) => !mediaIds.includes(m.id)) };
+      await queueOperation('delete-media', id, { ids: mediaIds });
+    }
+    setVaults((prev) => ({ ...prev, [id]: updated }));
+    await db.saveVault(updated);
+  }, [vaults]);
+
+  const handleToggleStar = useCallback(async (id: string, mediaId: string) => {
+    let updated: Vault;
+    if (navigator.onLine) {
+      updated = await api.toggleStar(id, mediaId);
+    } else {
+      const current = vaults[id];
+      if (!current) return;
+      updated = {
+        ...current,
+        media: current.media.map((m) =>
+          m.id === mediaId ? { ...m, starred: !m.starred } : m
+        ),
+      };
+      await queueOperation('toggle-star', id, { mediaId });
+    }
+    setVaults((prev) => ({ ...prev, [id]: updated }));
+    await db.saveVault(updated);
+  }, [vaults]);
+
+  const handleUploadMedia = useCallback(async (
+    id: string,
+    files: File[],
+    onProgress?: (fileIndex: number, percent: number, bytesLoaded: number, bytesTotal: number) => void
+  ) => {
+    let updated: Vault;
+    if (navigator.onLine) {
+      updated = await api.uploadMedia(id, files, onProgress);
+    } else {
+      const current = vaults[id];
+      if (!current) return;
+      updated = current;
+      await queueOperation('upload', id, { files: files.map(f => f.name) });
+    }
+    setVaults((prev) => ({ ...prev, [id]: updated }));
+    await db.saveVault(updated);
+  }, [vaults]);
 
   if (isLoading) {
     return (
@@ -141,6 +253,8 @@ export default function App() {
   return (
     <ToastProvider>
       <div className="h-screen flex flex-col bg-vault-bg text-vault-text overflow-hidden">
+        <OfflineBanner />
+        <NetworkStatusIndicator />
         <div className="flex-1 overflow-hidden">
           <AnimatePresence>
             <Routes location={location} key={location.pathname.split('/')[1]}>
@@ -165,15 +279,21 @@ export default function App() {
                   <AccessVaultView onBack={() => navigate('/')} onUnlock={handleOpenVault} onNavigate={(v) => navigate(`/${v}`)} vaults={vaults} />
                 </motion.div>
               } />
-              <Route path="/vault/:id" element={<VaultRouteWrapper vaults={vaults} onLock={handleLock} onUpdateVault={setVaults} theme={theme} setTheme={setTheme} setKnownVaultIds={setKnownVaultIds} setUnlockedPasswords={setUnlockedPasswords} unlockedPasswords={unlockedPasswords} onRevokeAccess={(id: string) => {
-                setKnownVaultIds(prev => prev.filter(vid => vid !== id));
-                setUnlockedPasswords(prev => {
-                  const next = { ...prev };
-                  delete next[id];
-                  return next;
-                });
-                navigate('/');
-              }} />}>
+              <Route path="/vault/:id" element={<VaultRouteWrapper
+                vaults={vaults}
+                onLock={handleLock}
+                onRevokeAccess={handleRevokeAccess}
+                onRefresh={handleRefresh}
+                onUpdateVault={handleUpdateVault}
+                onDeleteVault={handleDeleteVault}
+                onClearAllMedia={handleClearAllMedia}
+                onRemoveMedia={handleRemoveMedia}
+                onToggleStar={handleToggleStar}
+                onUploadMedia={handleUploadMedia}
+                theme={theme}
+                setTheme={setTheme}
+                unlockedPasswords={unlockedPasswords}
+              />}>
                 <Route path="m/:mediaId" element={<div />} />
               </Route>
 
@@ -192,10 +312,37 @@ export default function App() {
   );
 }
 
-function VaultRouteWrapper({ vaults, onLock, onUpdateVault, theme, setTheme, setKnownVaultIds, setUnlockedPasswords, onRevokeAccess, unlockedPasswords }: any) {
+interface VaultRouteWrapperProps {
+  vaults: VaultMap;
+  onLock: (id?: string) => void;
+  onRevokeAccess: (id: string) => void;
+  onRefresh: (id: string) => Promise<void>;
+  onUpdateVault: (id: string, vault: Vault) => Promise<void>;
+  onDeleteVault: (id: string) => Promise<void>;
+  onClearAllMedia: (id: string) => Promise<void>;
+  onRemoveMedia: (id: string, mediaIds: string[]) => Promise<void>;
+  onToggleStar: (id: string, mediaId: string) => Promise<void>;
+  onUploadMedia: (id: string, files: File[], onProgress?: (fileIndex: number, percent: number, bytesLoaded: number, bytesTotal: number) => void) => Promise<void>;
+  theme: string;
+  setTheme: (t: string) => void;
+  unlockedPasswords: Record<string, string>;
+}
 
+function VaultRouteWrapper({
+  vaults,
+  onLock,
+  onRevokeAccess,
+  onRefresh,
+  onUpdateVault,
+  onDeleteVault,
+  onClearAllMedia,
+  onRemoveMedia,
+  onToggleStar,
+  onUploadMedia,
+  theme,
+  setTheme,
+}: VaultRouteWrapperProps) {
   const { id } = useParams();
-  const navigate = useNavigate();
   const vault = vaults[id || ''];
 
   if (!id || !vault) {
@@ -209,56 +356,15 @@ function VaultRouteWrapper({ vaults, onLock, onUpdateVault, theme, setTheme, set
         vault={vault}
         onLock={() => onLock(id)}
         onRevokeAccess={() => onRevokeAccess(id)}
-        onRefresh={async () => {
-          const password = unlockedPasswords[id];
-          if (!password) return;
-          const refreshed = await api.accessVault(id, password);
-          onUpdateVault((prev: any) => ({ ...prev, [id]: refreshed }));
-        }}
-        onUpdateVault={async (v: any) => {
-          const saved = await api.saveVault(id, v);
-          onUpdateVault((prev: any) => ({ ...prev, [id]: saved }));
-        }}
+        onRefresh={async () => { await onRefresh(id); }}
+        onUpdateVault={async (v: Vault) => { await onUpdateVault(id, v); }}
         theme={theme}
         setTheme={setTheme}
-        onDeleteVault={async () => {
-          await api.deleteVault(id);
-          onUpdateVault((prev: any) => {
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
-          setKnownVaultIds((prev: any) => prev.filter((vid: any) => vid !== id));
-          setUnlockedPasswords((prev: any) => {
-            const next = { ...prev };
-            delete next[id];
-            return next;
-          });
-          navigate('/');
-        }}
-        onClearAllMedia={async () => {
-          const cleared = await api.clearAllMedia(id);
-          onUpdateVault((prev: any) => ({ ...prev, [id]: cleared }));
-        }}
-        onRemoveMedia={async (ids: any) => {
-          const updated = await api.removeMedia(id, ids);
-          onUpdateVault((prev: any) => ({ ...prev, [id]: updated }));
-        }}
-        onToggleStar={async (mediaId: any) => {
-          const updated = await api.toggleStar(id, mediaId);
-          onUpdateVault((prev: any) => ({ ...prev, [id]: updated }));
-        }}
-        onUploadMedia={async (files: any, onProgress?: any) => {
-          const updated = await api.uploadMedia(
-            id,
-            files,
-            onProgress
-              ? (fileIndex: number, percent: number, bytesLoaded: number, bytesTotal: number) =>
-                  onProgress(fileIndex, percent, bytesLoaded, bytesTotal)
-              : undefined,
-          );
-          onUpdateVault((prev: any) => ({ ...prev, [id]: updated }));
-        }}
+        onDeleteVault={async () => { await onDeleteVault(id); }}
+        onClearAllMedia={async () => { await onClearAllMedia(id); }}
+        onRemoveMedia={async (ids: string[]) => { await onRemoveMedia(id, ids); }}
+        onToggleStar={async (mediaId: string) => { await onToggleStar(id, mediaId); }}
+        onUploadMedia={async (files: File[], onProgress) => { await onUploadMedia(id, files, onProgress); }}
       />
     </motion.div>
   );

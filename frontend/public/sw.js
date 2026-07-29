@@ -1,19 +1,19 @@
-const CACHE_NAME = 'media-vault-cache-v1';
-const urlsToCache = [
+const CACHE_NAME = 'media-vault-cache-v2';
+const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icon-192.png',
-  '/icon-512.png',
-  '/apple-touch-icon.png'
 ];
+
+const API_CACHE_NAME = 'media-vault-api-v1';
+const MAX_API_CACHE_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      console.log('Opened cache');
-      return cache.addAll(urlsToCache);
+      console.log('Caching static assets');
+      return cache.addAll(STATIC_ASSETS);
     })
   );
 });
@@ -23,7 +23,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
+          if (cacheName !== CACHE_NAME && cacheName !== API_CACHE_NAME) {
             console.log('Deleting old cache:', cacheName);
             return caches.delete(cacheName);
           }
@@ -31,30 +31,172 @@ self.addEventListener('activate', (event) => {
       );
     })
   );
+  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-  
-  // Skip caching for API requests if needed, but here we'll follow stale-while-revalidate for assets
-  const url = new URL(event.request.url);
-  
-  // Stale-While-Revalidate strategy
-  event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request).then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
-        }
-        return networkResponse;
-      }).catch(() => {
-        // Optional: Return a fallback offline page if both fail
-      });
+  const { request } = event;
+  const url = new URL(request.url);
 
-      return cachedResponse || fetchPromise;
-    })
-  );
+  if (request.method !== 'GET') {
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/')) {
+    event.respondWith(handleApiRequest(request));
+    return;
+  }
+
+  event.respondWith(handleStaticRequest(request));
+});
+
+async function handleStaticRequest(request) {
+  const cachedResponse = await caches.match(request);
+  
+  const fetchPromise = fetch(request).then((networkResponse) => {
+    if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+      const responseToCache = networkResponse.clone();
+      caches.open(CACHE_NAME).then((cache) => {
+        cache.put(request, responseToCache);
+      });
+    }
+    return networkResponse;
+  }).catch(() => {
+    return cachedResponse;
+  });
+
+  return cachedResponse || fetchPromise;
+}
+
+async function handleApiRequest(request) {
+  const url = new URL(request.url);
+  
+  if (url.pathname.includes('/vaults/') && url.pathname.includes('/media')) {
+    return handleMediaRequest(request);
+  }
+
+  if (url.pathname.includes('/public/vault/')) {
+    return handlePublicVaultRequest(request);
+  }
+
+  const cachedResponse = await caches.match(request);
+  
+  if (navigator.onLine) {
+    try {
+      const networkResponse = await fetch(request);
+      
+      if (networkResponse.ok) {
+        const responseToCache = networkResponse.clone();
+        const apiCache = await caches.open(API_CACHE_NAME);
+        const headers = new Headers(responseToCache.headers);
+        headers.set('sw-cached-at', Date.now().toString());
+        const cachedResponse = new Response(await responseToCache.blob(), {
+          status: responseToCache.status,
+          statusText: responseToCache.statusText,
+          headers,
+        });
+        await apiCache.put(request, cachedResponse);
+      }
+      
+      return networkResponse;
+    } catch (error) {
+      console.log('Network request failed, serving from cache:', error);
+      if (cachedResponse) {
+        return cachedResponse;
+      }
+      return new Response(JSON.stringify({ message: 'Offline - no cached data available' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  if (cachedResponse) {
+    const cachedAt = cachedResponse.headers.get('sw-cached-at');
+    if (cachedAt && Date.now() - parseInt(cachedAt) > MAX_API_CACHE_AGE) {
+      console.log('Cached API response expired');
+      return new Response(JSON.stringify({ message: 'Offline - cached data expired' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return cachedResponse;
+  }
+
+  return new Response(JSON.stringify({ message: 'Offline - no cached data available' }), {
+    status: 503,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+async function handleMediaRequest(request) {
+  const cachedResponse = await caches.match(request);
+  
+  if (cachedResponse) {
+    return cachedResponse;
+  }
+
+  if (!navigator.onLine) {
+    return new Response('Offline - media not cached', { status: 503 });
+  }
+
+  try {
+    const networkResponse = await fetch(request);
+    
+    if (networkResponse.ok) {
+      const mediaCache = await caches.open('media-vault-media-v1');
+      mediaCache.put(request, networkResponse.clone());
+    }
+    
+    return networkResponse;
+  } catch (error) {
+    return new Response('Media unavailable offline', { status: 503 });
+  }
+}
+
+async function handlePublicVaultRequest(request) {
+  const cachedResponse = await caches.match(request);
+  
+  if (navigator.onLine) {
+    try {
+      const networkResponse = await fetch(request);
+      
+      if (networkResponse.ok) {
+        const responseToCache = networkResponse.clone();
+        const apiCache = await caches.open(API_CACHE_NAME);
+        await apiCache.put(request, responseToCache);
+      }
+      
+      return networkResponse;
+    } catch (error) {
+      if (cachedResponse) {
+        return cachedResponse;
+      }
+      return new Response(JSON.stringify({ message: 'Offline - shared vault not available' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  if (cachedResponse) {
+    return cachedResponse;
+  }
+
+  return new Response(JSON.stringify({ message: 'Offline - shared vault not cached' }), {
+    status: 503,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data === 'skipWaiting') {
+    self.skipWaiting();
+  }
+  
+  if (event.data === 'clearCache') {
+    caches.keys().then((cacheNames) => {
+      cacheNames.forEach((cacheName) => caches.delete(cacheName));
+    });
+  }
 });

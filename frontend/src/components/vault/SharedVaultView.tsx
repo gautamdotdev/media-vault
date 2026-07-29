@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { MediaPreview } from './MediaPreview';
+import { SharedVaultSkeleton } from './Skeletons';
 import type { Vault, MediaItem, FilterOption, ViewMode } from './types';
 
 export function SharedVaultView() {
@@ -61,10 +62,7 @@ export function SharedVaultView() {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center h-screen bg-vault-bg gap-4">
-        <div className="w-10 h-10 border-2 border-vault-accent border-t-transparent rounded-full animate-spin" />
-        <p className="text-[10px] text-vault-muted uppercase tracking-[0.2em] font-medium">Accessing Shared Vault...</p>
-      </div>
+      <SharedVaultSkeleton />
     );
   }
 

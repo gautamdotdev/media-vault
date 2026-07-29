@@ -9,9 +9,10 @@ interface Props {
   onUnlock: (id: string, password?: string) => Promise<void> | void;
   onNavigate: (view: ViewState) => void;
   vaults: VaultMap;
+  isLoading?: boolean;
 }
 
-export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults }: Props) {
+export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoading = false }: Props) {
   const [vaultId, setVaultId] = useState('');
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -52,6 +53,44 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults }: Props)
   };
 
   const recentVaults = Object.entries(vaults).slice(0, 3);
+
+  if (isLoading) {
+    return (
+      <div className="flex flex-col h-full">
+        <div className="flex items-center gap-3 px-4 h-14 border-b border-vault-border">
+          <div className="w-9 h-9 animate-pulse bg-vault-elevated rounded-lg" />
+          <div className="flex-1 h-5 animate-pulse bg-vault-elevated rounded w-24" />
+          <div className="w-20 h-6 animate-pulse bg-vault-elevated rounded flex items-center justify-center gap-1">
+            <div className="w-4 h-4 rounded" />
+            <div className="w-8 h-4 rounded" />
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto px-4 pt-8">
+          <div className="max-w-sm mx-auto space-y-5">
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <div className="h-3 w-1/3 animate-pulse bg-vault-elevated rounded" />
+                <div className="h-10 w-full animate-pulse bg-vault-elevated rounded" />
+              </div>
+              <div className="space-y-1.5">
+                <div className="h-3 w-1/3 animate-pulse bg-vault-elevated rounded" />
+                <div className="h-10 w-full animate-pulse bg-vault-elevated rounded" />
+              </div>
+              <div className="h-12 w-full animate-pulse bg-vault-elevated rounded" />
+            </div>
+            <div className="pt-6 border-t border-vault-border">
+              <div className="h-3 w-1/4 animate-pulse bg-vault-elevated rounded mb-3" />
+              <div className="space-y-1">
+                <div className="h-10 w-full animate-pulse bg-vault-elevated rounded" />
+                <div className="h-10 w-full animate-pulse bg-vault-elevated rounded" />
+                <div className="h-10 w-full animate-pulse bg-vault-elevated rounded" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full">
