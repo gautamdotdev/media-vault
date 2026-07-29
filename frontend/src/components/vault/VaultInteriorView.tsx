@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft, Search, Upload, Star, Play, X, Grid3X3, List,
   CheckSquare, Square, FileImage, FileVideo, Check, MoreHorizontal,
-  Copy, Eye, EyeOff, RefreshCw, Share2,
+  Copy, Eye, EyeOff, RefreshCw, Share2, Archive,
 } from 'lucide-react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '@/lib/api';
@@ -11,6 +11,8 @@ import { useToast } from './Toast';
 import { MediaPreview } from './MediaPreview';
 import type { Vault, FilterOption, SortOption, ViewMode, MediaItem } from './types';
 import heic2any from 'heic2any';
+import JSZip from 'jszip';
+import { saveAs } from 'file-saver';
 
 /* ============ Smooth Confirm Dialog (framer-motion) ============ */
 function ConfirmDialog({
@@ -244,9 +246,52 @@ export function VaultInteriorView({
   const [shareView, setShareView] = useState(false);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [isDraggingGlobal, setIsDraggingGlobal] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const { mediaId } = useParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
+
+  const exportVault = async () => {
+    if (!vault.media.length) {
+      showToast('error', 'No media to export');
+      return;
+    }
+
+    setExporting(true);
+    try {
+      const zip = new JSZip();
+      const mediaFolder = zip.folder(`${vault.name}-export`);
+
+      if (!mediaFolder) {
+        throw new Error('Failed to create zip folder');
+      }
+
+      const mediaWithUrls = vault.media.filter(m => m.url);
+      
+      for (const media of mediaWithUrls) {
+        try {
+          const response = await fetch(media.url!);
+          if (response.ok) {
+            const blob = await response.blob();
+            const ext = media.name.split('.').pop() || (media.type === 'image' ? 'jpg' : 'mp4');
+            mediaFolder.file(`${media.id}.${ext}`, blob);
+          }
+        } catch (err) {
+          console.error(`Failed to download ${media.name}:`, err);
+        }
+      }
+
+      const content = await zip.generateAsync({ type: 'blob' });
+      const filename = `${vault.name.replace(/[^a-z0-9]/gi, '_')}-${Date.now()}.zip`;
+      saveAs(content, filename);
+      showToast('success', 'Export started');
+    } catch (error) {
+      console.error('Export failed:', error);
+      showToast('error', 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const isImage = (m: MediaItem) => m.type === 'image' || /\.(heic|heif|jpg|jpeg|png|gif|webp)$/i.test(m.name);
   const isVideo = (m: MediaItem) => m.type === 'video' || /\.(mp4|mov|webm|avi)$/i.test(m.name);
@@ -467,6 +512,8 @@ export function VaultInteriorView({
                   <div className="absolute right-0 top-full mt-1 z-50 w-44 bg-vault-surface border border-vault-border shadow-lg">
                     <button onClick={() => { setShareView(true); setMenuOpen(false); }} className="w-full px-3 py-2.5 text-left text-sm text-vault-text hover:bg-vault-elevated transition-colors">Share access</button>
                     <button onClick={() => { setTheme(theme === 'dark' ? 'light' : 'dark'); setMenuOpen(false); }} className="w-full px-3 py-2.5 text-left text-sm text-vault-text hover:bg-vault-elevated transition-colors">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
+                    <div className="border-t border-vault-border" />
+                    <button onClick={() => { exportVault(); setMenuOpen(false); }} disabled={exporting || !vault.media.length} className="w-full px-3 py-2.5 text-left text-sm text-vault-text hover:bg-vault-elevated transition-colors flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"><Archive size={14} /> Export media</button>
                     <div className="border-t border-vault-border" />
                     <button onClick={() => { setSettingsView(true); setMenuOpen(false); }} className="w-full px-3 py-2.5 text-left text-sm text-vault-muted hover:bg-vault-elevated transition-colors">Vault settings</button>
                   </div>
@@ -971,7 +1018,50 @@ function VaultSettingsView({ vault, onUpdate, onClose, onDeleteAll, onDestroyVau
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [confirmDestroy, setConfirmDestroy] = useState(false);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const { showToast } = useToast();
+
+  const exportVault = async () => {
+    if (!vault.media.length) {
+      showToast('error', 'No media to export');
+      return;
+    }
+
+    setExporting(true);
+    try {
+      const zip = new JSZip();
+      const mediaFolder = zip.folder(`${vault.name}-export`);
+
+      if (!mediaFolder) {
+        throw new Error('Failed to create zip folder');
+      }
+
+      const mediaWithUrls = vault.media.filter(m => m.url);
+      
+      for (const media of mediaWithUrls) {
+        try {
+          const response = await fetch(media.url!);
+          if (response.ok) {
+            const blob = await response.blob();
+            const ext = media.name.split('.').pop() || (media.type === 'image' ? 'jpg' : 'mp4');
+            mediaFolder.file(`${media.id}.${ext}`, blob);
+          }
+        } catch (err) {
+          console.error(`Failed to download ${media.name}:`, err);
+        }
+      }
+
+      const content = await zip.generateAsync({ type: 'blob' });
+      const filename = `${vault.name.replace(/[^a-z0-9]/gi, '_')}-${Date.now()}.zip`;
+      saveAs(content, filename);
+      showToast('success', 'Export started');
+    } catch (error) {
+      console.error('Export failed:', error);
+      showToast('error', 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div className="flex flex-col h-screen bg-vault-bg">
@@ -997,6 +1087,19 @@ function VaultSettingsView({ vault, onUpdate, onClose, onDeleteAll, onDestroyVau
               Remove from this device
             </button>
             <p className="text-[10px] text-vault-muted mt-2">This will remove the vault from your local storage. You will need the Vault ID and password to access it again.</p>
+          </div>
+
+          <div className="pt-4 border-t border-vault-border">
+            <label className="text-xs font-medium text-vault-muted mb-1.5 block uppercase tracking-wider">Export</label>
+            <button 
+              onClick={exportVault} 
+              disabled={exporting || !vault.media.length}
+              className="w-full py-2.5 border border-vault-border text-vault-text text-xs hover:bg-vault-elevated transition-colors flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Archive size={14} />
+              <span>{exporting ? 'Exporting...' : 'Export all media as ZIP'}</span>
+            </button>
+            <p className="text-[10px] text-vault-muted mt-2">Download all media in this vault as a ZIP file.</p>
           </div>
 
           <div className="pt-4 border-t border-vault-border">

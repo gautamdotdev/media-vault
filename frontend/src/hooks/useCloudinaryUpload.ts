@@ -63,9 +63,9 @@ export function useCloudinaryUpload() {
       formData.append('timestamp', signature.timestamp.toString());
       formData.append('signature', signature.signature);
       formData.append('folder', signature.folder);
-      formData.append('resource_type', signature.resource_type);
-      formData.append('quality', 'auto');
-      formData.append('fetch_format', 'auto');
+      // resource_type is a URL path param, not a form field — handled via the upload URL
+      // quality/fetch_format must NOT be appended here; they're transformation params
+      // that Cloudinary includes in its string-to-sign, which would break signature validation
 
       const uploadUrl = `https://api.cloudinary.com/v1_1/${signature.cloud_name}/${signature.resource_type}/upload`;
 

@@ -257,17 +257,20 @@ export const uploadMedia = asyncHandler(async (req, res) => {
     throw new Error("No media data provided");
   }
 
-  // Validate media items
+  // Build clean subdocuments for Mongoose.
+  // ⚠️  Do NOT set _id manually — Mongoose mediaSchema uses ObjectId for _id.
+  //     Passing a UUID string causes a CastError. Let Mongoose auto-generate it.
   const validMedia = media.map((m) => ({
-    _id: m.id || crypto.randomUUID(),
     type: m.type,
     name: m.name,
     size: m.size,
     date: m.date || new Date().toISOString(),
     starred: false,
     url: m.url,
-    duration: m.duration,
-    cloudinaryPublicId: m.public_id,
+    // frontend sends cloudinaryPublicId (not public_id) after Cloudinary direct upload
+    cloudinaryPublicId: m.cloudinaryPublicId || m.public_id || null,
+    // Only set duration if it has a real value; undefined would coerce oddly on String type
+    ...(m.duration != null ? { duration: String(m.duration) } : {}),
   }));
 
   // Atomic prepend
@@ -303,24 +306,20 @@ export const getUploadSignature = asyncHandler(async (req, res) => {
     throw new Error("Cloudinary configuration missing");
   }
 
-  // Create signature
-  const paramsToSign = {
-    timestamp,
-    folder,
-    resource_type: resourceType,
-    quality: "auto",
-    fetch_format: "auto",
-  };
+  // Only sign folder + timestamp.
+  // resource_type is a URL path segment (/image/upload) → excluded from signature.
+  // quality / fetch_format are transformation params → excluded from signature.
+  const paramsToSign = { folder, timestamp };
 
-  // Sort params alphabetically and create signature string
-  const sortedParams = Object.keys(paramsToSign)
+  // Cloudinary spec: SHA1(sorted_param_string + api_secret)  — plain hash, NOT HMAC
+  const stringToSign = Object.keys(paramsToSign)
     .sort()
     .map((key) => `${key}=${paramsToSign[key]}`)
     .join("&");
 
   const signature = crypto
     .createHash("sha1")
-    .update(sortedParams + apiSecret)
+    .update(stringToSign + apiSecret)
     .digest("hex");
 
   res.json({
@@ -333,6 +332,7 @@ export const getUploadSignature = asyncHandler(async (req, res) => {
     resource_type: resourceType,
   });
 });
+
 
 // @desc    Toggle star on media item
 // @route   PATCH /api/vaults/:vaultId/media/:mediaId/star

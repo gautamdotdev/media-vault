@@ -2,6 +2,7 @@ import cors from "cors";
 import express from "express";
 import { vaultRoutes } from "./routes/vaultRoutes.js";
 import { biometricRoutes } from "./routes/biometricRoutes.js";
+import { uploadRoutes } from "./routes/uploadRoutes.js";
 import { dbMiddleware } from "./middleware/dbMiddleware.js";
 import { errorMiddleware, notFound } from "./middleware/errorMiddleware.js";
 import mongoose from "mongoose";
@@ -14,6 +15,7 @@ app.use(
     origin: ["https://media-vault-sandy.vercel.app", "http://localhost:5173"],
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    credentials: true,
   }),
 );
 
@@ -37,6 +39,7 @@ app.get("/health", (_req, res) => {
 app.use("/api", dbMiddleware); // Ensure DB connection for all API routes
 app.use("/api", vaultRoutes);
 app.use("/api/biometric", biometricRoutes);
+app.use("/api/uploads", uploadRoutes);
 
 // 404 handler
 app.use(notFound);

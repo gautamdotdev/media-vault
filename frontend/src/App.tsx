@@ -12,6 +12,7 @@ import { db, initDB } from '@/lib/db';
 import { queueOperation, syncAllVaultsFromServer } from '@/lib/sync';
 import type { VaultMap, Vault } from '@/components/vault/types';
 import { NetworkStatusIndicator, OfflineBanner } from '@/components/NetworkStatusIndicator';
+import { uploadFilesToCloudinary } from '@/lib/cloudinaryUpload';
 import './App.css';
 
 const THEME_KEY = 'vaultdrop-theme';
@@ -228,7 +229,18 @@ export default function App() {
   ) => {
     let updated: Vault;
     if (navigator.onLine) {
-      updated = await api.uploadMedia(id, files, onProgress);
+      // Upload directly to Cloudinary under media-vault/<vaultId>/
+      const signature = await api.getUploadSignature({ folder: `media-vault/${id}`, resourceType: 'auto' });
+      
+      const uploadedMedia = await uploadFilesToCloudinary(
+        files,
+        signature,
+        (fileIndex, progress) => {
+          onProgress?.(fileIndex, progress.percentage, progress.loaded, progress.total);
+        }
+      );
+      
+      updated = await api.addMediaToVault(id, uploadedMedia);
     } else {
       const current = vaults[id];
       if (!current) return;

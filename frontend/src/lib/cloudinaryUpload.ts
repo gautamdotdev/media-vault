@@ -1,5 +1,7 @@
 import * as Compression from 'browser-image-compression';
 
+const MAX_DIMENSION = 1920;
+
 export interface CloudinaryUploadParams {
   signature: string;
   timestamp: number;
@@ -27,8 +29,6 @@ export interface UploadedMedia {
   cloudinaryPublicId: string;
 }
 
-const MAX_DIMENSION = 1920;
-
 export async function compressImage(file: File): Promise<File> {
   if (!file.type.startsWith('image/')) {
     return file;
@@ -51,20 +51,6 @@ export async function compressImage(file: File): Promise<File> {
   }
 }
 
-export async function compressVideo(file: File): Promise<File> {
-  return file;
-}
-
-export async function compressFile(file: File): Promise<File> {
-  if (file.type.startsWith('image/')) {
-    return compressImage(file);
-  }
-  if (file.type.startsWith('video/')) {
-    return compressVideo(file);
-  }
-  return file;
-}
-
 export async function uploadToCloudinary(
   file: File,
   params: CloudinaryUploadParams,
@@ -77,9 +63,9 @@ export async function uploadToCloudinary(
   formData.append('timestamp', params.timestamp.toString());
   formData.append('signature', params.signature);
   formData.append('folder', params.folder);
-  formData.append('resource_type', params.resource_type);
-  formData.append('quality', 'auto');
-  formData.append('fetch_format', 'auto');
+  // resource_type goes in the upload URL, not the form body
+  // quality / fetch_format are transformation params — do NOT include here
+  // as Cloudinary would add them to its string-to-sign, breaking signature validation
 
   const uploadUrl = `https://api.cloudinary.com/v1_1/${params.cloud_name}/${params.resource_type}/upload`;
 
@@ -147,10 +133,10 @@ export async function uploadFilesToCloudinary(
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
-    
+
     try {
-      const compressedFile = await compressFile(file);
-      
+      const compressedFile = await compressImage(file);
+
       const uploadResult = await uploadToCloudinary(
         compressedFile,
         params,
