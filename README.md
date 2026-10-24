@@ -58,6 +58,11 @@ cd frontend && npm install && npm run dev
 
 The Vite dev server proxies `/api` to `http://localhost:5000`.
 
+Keep the ports consistent: `backend/.env` must contain `PORT=5000` and
+`frontend/.env` must contain `VITE_API_BASE_URL=http://localhost:5000`. If the
+frontend points at another port or another project, requests return
+`API endpoint not found` even though the backend is healthy.
+
 ## Security model
 
 - Passwords are hashed with bcrypt. Legacy plaintext vaults are upgraded on first

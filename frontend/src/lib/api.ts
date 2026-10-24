@@ -27,7 +27,13 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
     let message = text || "Request failed";
     try {
       const data = JSON.parse(text);
-      message = data.message || message;
+      // A shape without `success` means this isn't the Media Vault API — almost
+      // always a wrong VITE_API_BASE_URL (wrong port or another local project).
+      if (data.error && data.success === undefined) {
+        message = `${data.error} — ${url} is not the Media Vault API. Check VITE_API_BASE_URL and that the backend is running.`;
+      } else {
+        message = data.message || message;
+      }
     } catch { /* ignore */ }
     const err = new Error(message);
     (err as any).status = response.status;
