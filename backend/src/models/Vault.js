@@ -28,6 +28,19 @@ const vaultSchema = new mongoose.Schema(
       type: { type: String, enum: ["full", "selected"], default: "full" },
       sharedIds: [{ type: String }],
     },
+    status: {
+      type: String,
+      enum: ["active", "pending"],
+      default: "active",
+    },
+    pendingExpiresAt: { type: Date, default: null },
+    security: {
+      biometricRequired: { type: Boolean, default: false },
+      webauthnUserId: { type: String, default: null },
+      recoveryCodeHashes: [{ type: String }],
+      failedAttempts: { type: Number, default: 0 },
+      lockedUntil: { type: Date, default: null },
+    },
   },
   { timestamps: true, bufferCommands: false },
 );

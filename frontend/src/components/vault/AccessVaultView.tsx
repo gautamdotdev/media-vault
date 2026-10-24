@@ -1,12 +1,19 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Unlock, Eye, EyeOff, Loader2, Plus } from 'lucide-react';
+import { ArrowLeft, Unlock, Eye, EyeOff, Loader2, Plus, Fingerprint, KeyRound, ShieldCheck } from 'lucide-react';
+import { authenticateWithBiometrics, recoverVault } from '@/lib/biometricService';
 import { useToast } from './Toast';
-import type { VaultMap, ViewState } from './types';
+import type { Vault, VaultMap, ViewState } from './types';
+
+export type UnlockResult = { pendingToken: string; vaultId: string } | void;
 
 interface Props {
   onBack: () => void;
-  onUnlock: (id: string, password?: string) => Promise<void> | void;
+  onUnlock: (
+    id: string,
+    password?: string,
+    session?: { token: string; expiresAt: string; vault?: Vault },
+  ) => Promise<UnlockResult> | UnlockResult;
   onNavigate: (view: ViewState) => void;
   vaults: VaultMap;
   isLoading?: boolean;
@@ -21,6 +28,12 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
   const [shake, setShake] = useState(false);
   const [attempts, setAttempts] = useState(0);
   const [cooldown, setCooldown] = useState(0);
+  const [challenge, setChallenge] = useState<{ pendingToken: string; vaultId: string } | null>(null);
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioError, setBioError] = useState('');
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -29,27 +42,81 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
     return () => clearInterval(timer);
   }, [cooldown]);
 
+  const finishUnlock = async (session: { token: string; expiresAt: string; vault?: Vault }, id: string) => {
+    await onUnlock(id, undefined, session);
+  };
+
+  const runBiometric = async (pendingToken: string, id: string) => {
+    setBioBusy(true);
+    setBioError('');
+    try {
+      const session = await authenticateWithBiometrics(id, pendingToken);
+      await finishUnlock(session, id);
+    } catch (err) {
+      setBioError(
+        err instanceof Error
+          ? err.message
+          : 'Biometric verification failed. Try again or use a recovery code.',
+      );
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
   const handleUnlock = () => {
-    if (cooldown > 0) return;
+    if (cooldown > 0 || loading) return;
     setLoading(true);
     setError('');
     setTimeout(async () => {
-      setLoading(false);
       try {
+        const result = await onUnlock(vaultId, password);
+        if (result?.pendingToken) {
+          setChallenge({ pendingToken: result.pendingToken, vaultId: result.vaultId });
+          setLoading(false);
+          void runBiometric(result.pendingToken, result.vaultId);
+          return;
+        }
         showToast('success', 'Vault unlocked');
-        await onUnlock(vaultId, password);
-      } catch {
+      } catch (err) {
         const newAttempts = attempts + 1;
         setAttempts(newAttempts);
-        setError('Incorrect Vault ID or password.');
+        setError(err instanceof Error ? err.message : 'Incorrect Vault ID or password.');
         setShake(true);
         setTimeout(() => setShake(false), 500);
         if (newAttempts >= 3) {
           setCooldown(30);
           setAttempts(0);
         }
+      } finally {
+        setLoading(false);
       }
-    }, 1200);
+    }, 600);
+  };
+
+  const handleRecovery = async () => {
+    if (!challenge || !recoveryCode.trim() || recoveryBusy) return;
+    setRecoveryBusy(true);
+    setBioError('');
+    try {
+      const session = await recoverVault(
+        challenge.vaultId,
+        challenge.pendingToken,
+        recoveryCode.trim(),
+      );
+      showToast('success', 'Recovery code accepted');
+      await finishUnlock(session, challenge.vaultId);
+    } catch (err) {
+      setBioError(err instanceof Error ? err.message : 'Recovery code was rejected');
+    } finally {
+      setRecoveryBusy(false);
+    }
+  };
+
+  const cancelChallenge = () => {
+    setChallenge(null);
+    setBioError('');
+    setShowRecovery(false);
+    setRecoveryCode('');
   };
 
   const recentVaults = Object.entries(vaults).slice(0, 3);
@@ -125,6 +192,70 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
             </div>
           )}
 
+          {challenge ? (
+            <div className="space-y-4">
+              <div className="p-4 border border-vault-accent/30 bg-vault-accent/5 space-y-3">
+                <div className="flex items-center gap-2 text-vault-text">
+                  <ShieldCheck size={18} className="text-vault-accent" />
+                  <span className="text-sm font-medium">Biometric verification required</span>
+                </div>
+                <p className="text-xs text-vault-muted leading-relaxed">
+                  Your password was correct. Confirm it is you with this device's fingerprint,
+                  face, or screen lock to finish unlocking.
+                </p>
+
+                {bioError && (
+                  <p className="text-xs text-vault-danger leading-relaxed">{bioError}</p>
+                )}
+
+                <button
+                  onClick={() => void runBiometric(challenge.pendingToken, challenge.vaultId)}
+                  disabled={bioBusy}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 bg-vault-accent text-vault-bg text-sm font-medium disabled:opacity-40 hover:opacity-90 transition-opacity"
+                >
+                  {bioBusy ? <Loader2 size={16} className="animate-spin" /> : <Fingerprint size={16} />}
+                  {bioBusy ? 'Waiting for biometrics...' : 'Verify with biometrics'}
+                </button>
+              </div>
+
+              {!showRecovery ? (
+                <button
+                  onClick={() => setShowRecovery(true)}
+                  className="w-full text-xs text-vault-muted hover:text-vault-text transition-colors flex items-center justify-center gap-1"
+                >
+                  <KeyRound size={13} /> Use a recovery code instead
+                </button>
+              ) : (
+                <div className="p-4 border border-vault-border bg-vault-surface space-y-3">
+                  <label className="text-xs font-medium text-vault-muted block uppercase tracking-wider">
+                    Recovery code
+                  </label>
+                  <input
+                    value={recoveryCode}
+                    onChange={e => setRecoveryCode(e.target.value.toUpperCase())}
+                    placeholder="MV-XXXXXX-XXXXXX"
+                    className="w-full px-3 py-2.5 bg-vault-bg border border-vault-border text-vault-text font-mono text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none"
+                  />
+                  <p className="text-[10px] text-vault-muted">Each recovery code works once.</p>
+                  <button
+                    onClick={() => void handleRecovery()}
+                    disabled={!recoveryCode.trim() || recoveryBusy}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 bg-vault-accent text-vault-bg text-sm font-medium disabled:opacity-30 hover:opacity-90 transition-opacity"
+                  >
+                    {recoveryBusy ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}
+                    {recoveryBusy ? 'Checking...' : 'Unlock with recovery code'}
+                  </button>
+                </div>
+              )}
+
+              <button
+                onClick={cancelChallenge}
+                className="w-full py-2.5 border border-vault-border text-vault-text text-sm hover:bg-vault-elevated transition-colors"
+              >
+                Back to password
+              </button>
+            </div>
+          ) : (
           <motion.div
             animate={shake ? { x: [0, -8, 8, -8, 8, 0] } : {}}
             transition={{ duration: 0.4 }}
@@ -166,8 +297,9 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
               {loading ? 'Unlocking...' : 'Unlock'}
             </button>
           </motion.div>
+          )}
 
-          {recentVaults.length > 0 && (
+          {!challenge && recentVaults.length > 0 && (
             <div className="pt-6 border-t border-vault-border">
               <p className="text-xs text-vault-muted uppercase tracking-wider mb-3">Recent</p>
               <div className="space-y-1">

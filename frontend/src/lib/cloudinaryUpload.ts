@@ -1,25 +1,31 @@
-import * as Compression from 'browser-image-compression';
+import * as Compression from "browser-image-compression";
+import { api, type UploadSignatureResponse } from "./api";
+import {
+  enqueueUpload,
+  getQueueStats,
+  clearQueues,
+  formatBytes,
+  type UploadProgress,
+  type UploadResult,
+  type UploadStage,
+  type UploadTaskParams,
+} from "./upload/uploadEngine";
+import {
+  clearQueuedUploads,
+  getQueuedUploads,
+  incrementQueuedUploadAttempts,
+  persistQueuedUpload,
+  queuedUploadToFile,
+  removeQueuedUpload,
+} from "./upload/offlineUploadStore";
 
 const MAX_DIMENSION = 1920;
 
-export interface CloudinaryUploadParams {
-  signature: string;
-  timestamp: number;
-  api_key: string;
-  cloud_name: string;
-  folder: string;
-  resource_type: string;
-}
-
-export interface UploadProgress {
-  loaded: number;
-  total: number;
-  percentage: number;
-}
+export type { UploadProgress, UploadStage, UploadResult };
 
 export interface UploadedMedia {
   id: string;
-  type: 'image' | 'video';
+  type: "image" | "video";
   name: string;
   size: string;
   date: string;
@@ -29,165 +35,278 @@ export interface UploadedMedia {
   cloudinaryPublicId: string;
 }
 
+export interface UploadProgressCallback {
+  (fileIndex: number, stage: UploadStage, progress: UploadProgress): void;
+}
+
+export interface UploadBatchOptions {
+  files: File[];
+  vaultId: string;
+  onProgress?: UploadProgressCallback;
+  onFileComplete?: (media: UploadedMedia, fileIndex: number) => void | Promise<void>;
+  signal?: AbortSignal;
+}
+
+export interface UploadBatchResult {
+  media: UploadedMedia[];
+  failed: Array<{ file: File; fileIndex: number; error: Error }>;
+  aborted: boolean;
+}
+
 export async function compressImage(file: File): Promise<File> {
-  if (!file.type.startsWith('image/')) {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") {
     return file;
   }
 
-  const options = {
-    maxSizeMB: 1,
-    maxWidthOrHeight: MAX_DIMENSION,
-    useWebWorker: true,
-    fileType: 'image/webp',
-    initialQuality: 0.8,
-  };
-
   try {
-    const compressedFile = await Compression.default(file, options);
-    return compressedFile;
+    const compressed = await Compression.default(file, {
+      maxSizeMB: 1,
+      maxWidthOrHeight: MAX_DIMENSION,
+      useWebWorker: true,
+      fileType: "image/webp",
+      initialQuality: 0.8,
+    });
+    return new File([compressed], file.name.replace(/\.[^.]+$/, ".webp"), {
+      type: "image/webp",
+      lastModified: file.lastModified,
+    });
   } catch (error) {
-    console.error('Compression failed:', error);
+    console.warn("Image compression failed; uploading original", error);
     return file;
   }
 }
 
-export async function uploadToCloudinary(
+function toTaskParams(response: UploadSignatureResponse): UploadTaskParams {
+  return {
+    signature: response.signature,
+    timestamp: response.timestamp,
+    api_key: response.api_key,
+    cloud_name: response.cloud_name,
+    folder: response.folder,
+    resource_type: response.resource_type,
+    public_id: response.public_id,
+    chunked: response.chunked,
+    chunk_size: response.chunk_size,
+    total_chunks: response.total_chunks,
+  };
+}
+
+async function uploadOne(
   file: File,
-  params: CloudinaryUploadParams,
-  onProgress?: (progress: UploadProgress) => void,
-  signal?: AbortSignal
-): Promise<{ secure_url: string; public_id: string; resource_type: string }> {
-  const formData = new FormData();
-  formData.append('file', file);
-  formData.append('api_key', params.api_key);
-  formData.append('timestamp', params.timestamp.toString());
-  formData.append('signature', params.signature);
-  formData.append('folder', params.folder);
-  // resource_type goes in the upload URL, not the form body
-  // quality / fetch_format are transformation params — do NOT include here
-  // as Cloudinary would add them to its string-to-sign, breaking signature validation
+  vaultId: string,
+  fileIndex: number,
+  taskId: string,
+  onProgress: UploadProgressCallback | undefined,
+  signal: AbortSignal,
+): Promise<UploadedMedia> {
+  const isVideo = file.type.startsWith("video/");
+  const resourceType = isVideo ? "video" : "image";
 
-  const uploadUrl = `https://api.cloudinary.com/v1_1/${params.cloud_name}/${params.resource_type}/upload`;
+  onProgress?.(fileIndex, "preparing", {
+    loaded: 0,
+    total: file.size,
+    percentage: 0,
+  });
 
-  const xhr = new XMLHttpRequest();
+  const compressedFile = await compressImage(file);
 
-  return new Promise((resolve, reject) => {
-    xhr.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable && onProgress) {
-        onProgress({
-          loaded: event.loaded,
-          total: event.total,
-          percentage: Math.round((event.loaded / event.total) * 100),
-        });
-      }
+  await persistQueuedUpload(compressedFile, vaultId, taskId);
+
+  let baseParams: UploadTaskParams | null = null;
+
+  const getParams = async (): Promise<UploadTaskParams> => {
+    const response = await api.getUploadSignature({
+      vaultId,
+      fileName: compressedFile.name,
+      fileSize: compressedFile.size,
+      resourceType,
     });
+    baseParams = toTaskParams(response);
+    return baseParams;
+  };
 
-    xhr.addEventListener('load', () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
+  const getChunkParams = async (
+    chunkIndex: number,
+    totalChunks: number,
+  ): Promise<UploadTaskParams> => {
+    if (!baseParams) throw new Error("Upload signature missing");
+    const response = await api.getChunkUploadSignature({
+      vaultId,
+      publicId: baseParams.public_id,
+      chunkIndex,
+      totalChunks,
+      fileSize: compressedFile.size,
+      resourceType,
+    });
+    return toTaskParams(response);
+  };
+
+  return new Promise<UploadedMedia>((resolve, reject) => {
+    enqueueUpload({
+      file: compressedFile,
+      vaultId,
+      taskId,
+      getParams,
+      getChunkParams,
+      onProgress: (stage, progress) => onProgress?.(fileIndex, stage, progress),
+      onComplete: async (result) => {
         try {
-          const response = JSON.parse(xhr.responseText);
-          resolve({
-            secure_url: response.secure_url,
-            public_id: response.public_id,
-            resource_type: response.resource_type,
-          });
-        } catch {
-          reject(new Error('Failed to parse Cloudinary response'));
+          const duration = isVideo ? await getVideoDuration(compressedFile) : undefined;
+          const media: UploadedMedia = {
+            id: crypto.randomUUID(),
+            type: isVideo ? "video" : "image",
+            name: file.name,
+            size: formatBytes(compressedFile.size),
+            date: new Date().toISOString(),
+            url: result.secure_url,
+            public_id: result.public_id,
+            duration,
+            cloudinaryPublicId: result.cloudinaryPublicId,
+          };
+          await removeQueuedUpload(taskId);
+          resolve(media);
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error("Failed to finalize upload"));
         }
-      } else {
-        let errorMessage = `Upload failed (${xhr.status})`;
-        try {
-          const error = JSON.parse(xhr.responseText);
-          errorMessage = error.error?.message || errorMessage;
-        } catch { }
-        reject(new Error(errorMessage));
-      }
+      },
+      onError: async (error) => {
+        await incrementQueuedUploadAttempts(taskId).catch(() => undefined);
+        onProgress?.(fileIndex, "error", {
+          loaded: 0,
+          total: compressedFile.size,
+          percentage: 0,
+        });
+        reject(error);
+      },
+      signal,
     });
-
-    xhr.addEventListener('error', () => {
-      reject(new Error('Network error during upload'));
-    });
-
-    xhr.addEventListener('abort', () => {
-      reject(new Error('Upload aborted'));
-    });
-
-    if (signal) {
-      signal.addEventListener('abort', () => {
-        xhr.abort();
-      });
-    }
-
-    xhr.open('POST', uploadUrl);
-    xhr.send(formData);
   });
 }
 
 export async function uploadFilesToCloudinary(
+  options: UploadBatchOptions,
+): Promise<UploadBatchResult> {
+  const { files, vaultId, onProgress, onFileComplete, signal } = options;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) controller.abort();
+
+  const media: UploadedMedia[] = [];
+  const failed: UploadBatchResult["failed"] = [];
+
+  await Promise.all(
+    files.map(async (file, fileIndex) => {
+      const taskId = crypto.randomUUID();
+      try {
+        const uploaded = await uploadOne(
+          file,
+          vaultId,
+          fileIndex,
+          taskId,
+          onProgress,
+          controller.signal,
+        );
+        media.push(uploaded);
+        await onFileComplete?.(uploaded, fileIndex);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const normalized = error instanceof Error ? error : new Error("Upload failed");
+        failed.push({ file, fileIndex, error: normalized });
+      }
+    }),
+  );
+
+  signal?.removeEventListener("abort", abort);
+  return { media, failed, aborted: controller.signal.aborted };
+}
+
+export async function queueFilesForLaterUpload(
+  vaultId: string,
   files: File[],
-  params: CloudinaryUploadParams,
-  onProgress?: (fileIndex: number, progress: UploadProgress) => void,
-  signal?: AbortSignal
-): Promise<UploadedMedia[]> {
-  const results: UploadedMedia[] = [];
+  onProgress?: UploadProgressCallback,
+): Promise<string[]> {
+  const ids: string[] = [];
+  for (let index = 0; index < files.length; index++) {
+    const file = files[index];
+    const id = crypto.randomUUID();
+    await persistQueuedUpload(file, vaultId, id);
+    ids.push(id);
+    onProgress?.(index, "queued", {
+      loaded: 0,
+      total: file.size,
+      percentage: 0,
+      speed: "Waiting for connection",
+    });
+  }
+  return ids;
+}
 
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
+let resumeInProgress = false;
 
-    try {
-      const compressedFile = await compressImage(file);
+/**
+ * Re-attempt uploads whose blobs survived in IndexedDB (offline queue or a
+ * reload mid-upload). Safe to call on every online transition and app start.
+ */
+export async function resumePendingUploads(
+  onMedia: (vaultId: string, media: UploadedMedia) => Promise<void> | void,
+): Promise<number> {
+  if (resumeInProgress || !navigator.onLine) return 0;
 
-      const uploadResult = await uploadToCloudinary(
-        compressedFile,
-        params,
-        (progress) => onProgress?.(i, progress),
-        signal
-      );
+  resumeInProgress = true;
+  let resumed = 0;
 
-      const isVideo = file.type.startsWith('video/');
-      const formattedSize = formatFileSize(compressedFile.size);
-      const duration = isVideo ? await getVideoDuration(compressedFile) : undefined;
-
-      results.push({
-        id: crypto.randomUUID(),
-        type: isVideo ? 'video' : 'image',
-        name: file.name,
-        size: formattedSize,
-        date: new Date().toISOString(),
-        url: uploadResult.secure_url,
-        public_id: uploadResult.public_id,
-        duration,
-        cloudinaryPublicId: uploadResult.public_id,
-      });
-    } catch (error) {
-      console.error(`Failed to upload ${file.name}:`, error);
-      throw error;
+  try {
+    const queued = await getQueuedUploads();
+    for (const item of queued) {
+      if (!navigator.onLine) break;
+      try {
+        const file = queuedUploadToFile(item);
+        const media = await uploadOne(
+          file,
+          item.vaultId,
+          resumed,
+          item.id,
+          undefined,
+          new AbortController().signal,
+        );
+        await onMedia(item.vaultId, media);
+        resumed++;
+      } catch (error) {
+        console.warn(`Failed to resume upload ${item.id}`, error);
+      }
     }
+  } finally {
+    resumeInProgress = false;
   }
 
-  return results;
+  return resumed;
 }
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+export function getUploadQueueStats() {
+  return getQueueStats();
 }
+
+export function clearUploadQueues() {
+  clearQueues();
+}
+
+export { clearQueuedUploads };
 
 function getVideoDuration(file: File): Promise<string | undefined> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
-    const video = document.createElement('video');
-    video.preload = 'metadata';
+    const video = document.createElement("video");
+    video.preload = "metadata";
     video.src = url;
-    video.addEventListener('loadedmetadata', () => {
+    video.addEventListener("loadedmetadata", () => {
       URL.revokeObjectURL(url);
       const duration = video.duration;
       const minutes = Math.floor(duration / 60);
       const seconds = Math.floor(duration % 60);
-      resolve(`${minutes}:${seconds.toString().padStart(2, '0')}`);
+      resolve(`${minutes}:${seconds.toString().padStart(2, "0")}`);
     });
-    video.addEventListener('error', () => {
+    video.addEventListener("error", () => {
       URL.revokeObjectURL(url);
       resolve(undefined);
     });

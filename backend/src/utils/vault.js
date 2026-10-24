@@ -16,11 +16,16 @@ export const normalizeVault = (vaultDoc) => {
     id: vault.vaultId,
     name: vault.name,
     description: vault.description,
-    password: vault.password,
     themeColor: vault.themeColor,
     shareCode: vault.shareCode,
     shareEnabled: vault.shareEnabled,
     shareConfig: vault.shareConfig || { type: "full", sharedIds: [] },
+    status: vault.status || "active",
+    pendingExpiresAt: vault.pendingExpiresAt,
+    security: {
+      biometricRequired: Boolean(vault.security?.biometricRequired),
+      hasRecoveryCodes: (vault.security?.recoveryCodeHashes?.length || 0) > 0,
+    },
     media: vault.media.map((m) => ({
       id: m._id.toString(),
       type: m.type,
@@ -30,7 +35,7 @@ export const normalizeVault = (vaultDoc) => {
       starred: m.starred,
       url: m.url,
       duration: m.duration,
-      cloudinaryPublicId: m.cloudinaryPublicId
+      cloudinaryPublicId: m.cloudinaryPublicId,
     })),
   };
 };

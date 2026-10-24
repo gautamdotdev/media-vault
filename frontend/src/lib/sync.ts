@@ -2,6 +2,8 @@ import { api } from "@/lib/api";
 import { db } from "@/lib/db";
 import type { PendingOperation } from "@/lib/db";
 import type { Vault } from "@/components/vault/types";
+import { getSession } from "@/lib/session";
+import { resumePendingUploads } from "@/lib/cloudinaryUpload";
 
 let syncInProgress = false;
 let syncInterval: number | null = null;
@@ -10,7 +12,7 @@ export function startSyncInterval(intervalMs = 30000): void {
   if (syncInterval) return;
   syncInterval = window.setInterval(() => {
     if (navigator.onLine) {
-      syncPendingOperations();
+      void syncPendingOperations();
     }
   }, intervalMs);
 }
@@ -41,6 +43,11 @@ export async function syncPendingOperations(): Promise<void> {
     for (const [vaultId, ops] of operationsByVault) {
       await syncVaultOperations(vaultId, ops);
     }
+
+    // Blobs queued while offline live in Dexie rather than the operation log.
+    await resumePendingUploads(async (vaultId, media) => {
+      await api.addMediaToVault(vaultId, [media]);
+    });
   } catch (error) {
     console.error("Sync failed:", error);
   } finally {
@@ -49,7 +56,7 @@ export async function syncPendingOperations(): Promise<void> {
 }
 
 async function syncVaultOperations(_vaultId: string, operations: PendingOperation[]): Promise<void> {
-  const sortedOps = operations.sort((a, b) => a.timestamp - b.timestamp);
+  const sortedOps = [...operations].sort((a, b) => a.timestamp - b.timestamp);
 
   for (const op of sortedOps) {
     if (op.retryCount >= 5) {
@@ -84,7 +91,9 @@ async function executeOperation(op: PendingOperation): Promise<void> {
       break;
 
     case "upload":
-      await api.uploadMedia(op.vaultId, op.data.files);
+      if (Array.isArray(op.data?.media)) {
+        await api.addMediaToVault(op.vaultId, op.data.media);
+      }
       break;
 
     case "toggle-star":
@@ -108,17 +117,33 @@ async function executeOperation(op: PendingOperation): Promise<void> {
   }
 }
 
+export async function retryOperation(id: string): Promise<void> {
+  const operations = await db.getPendingOperations();
+  const operation = operations.find((op) => op.id === id);
+  if (!operation) return;
+
+  operation.retryCount = 0;
+  await db.updatePendingOperation(operation);
+  await syncPendingOperations();
+}
+
+export async function discardOperation(id: string): Promise<void> {
+  await db.deletePendingOperation(id);
+}
+
 export async function queueOperation(
   type: PendingOperation["type"],
   vaultId: string,
-  data: any
+  data: any,
 ): Promise<string> {
   return db.addPendingOperation({ type, vaultId, data });
 }
 
-export async function syncVaultFromServer(vaultId: string, password: string): Promise<Vault | null> {
+export async function syncVaultFromServer(vaultId: string): Promise<Vault | null> {
+  if (!getSession(vaultId)) return null;
+
   try {
-    const vault = await api.accessVault(vaultId, password);
+    const vault = await api.getVaultBySession(vaultId);
     await db.saveVault(vault);
     return vault;
   } catch (error) {
@@ -127,14 +152,11 @@ export async function syncVaultFromServer(vaultId: string, password: string): Pr
   }
 }
 
-export async function syncAllVaultsFromServer(vaultIds: string[], passwords: Record<string, string>): Promise<Vault[]> {
+export async function syncAllVaultsFromServer(vaultIds: string[]): Promise<Vault[]> {
   const results: Vault[] = [];
 
   for (const id of vaultIds) {
-    const password = passwords[id];
-    if (!password) continue;
-
-    const vault = await syncVaultFromServer(id, password);
+    const vault = await syncVaultFromServer(id);
     if (vault) results.push(vault);
   }
 
@@ -148,10 +170,6 @@ export function isSyncing(): boolean {
 export function registerSyncListeners(): void {
   window.addEventListener("online", () => {
     console.log("Back online, syncing...");
-    syncPendingOperations();
-  });
-
-  window.addEventListener("offline", () => {
-    console.log("Gone offline");
+    void syncPendingOperations();
   });
 }

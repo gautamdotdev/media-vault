@@ -1,109 +1,201 @@
-import { v2 as cloudinary } from "cloudinary";
-import { asyncHandler } from "../utils/asyncHandler.js";
 import crypto from "crypto";
-import dotenv from "dotenv";
+import { cloudinary } from "../config/cloudinary.js";
+import { Vault } from "../models/Vault.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
 
-dotenv.config();
+export const MAX_FILE_SIZE = 500 * 1024 * 1024; // 500 MB
+export const CHUNK_SIZE = 6 * 1024 * 1024; // 6 MB
+export const SINGLE_UPLOAD_THRESHOLD = 20 * 1024 * 1024; // 20 MB
+export const MAX_CHUNKS = Math.ceil(MAX_FILE_SIZE / CHUNK_SIZE);
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+const VAULT_FOLDER_PREFIX = "media-vault";
 
-const ALLOWED_FOLDERS = ["vaults", "shared"];
-
-// Also accept the structured media-vault/<vaultId> pattern.
-// This keeps legacy "vaults" working while enabling per-vault folders.
-function validateFolder(folder) {
-  if (!folder) return "media-vault/general";
-  if (ALLOWED_FOLDERS.includes(folder)) return folder;
-  // Allow media-vault/<VAULT-ID> e.g. "media-vault/VAULT-AB12-CD34"
-  if (/^media-vault\/[A-Za-z0-9_-]+$/.test(folder)) return folder;
-  return "media-vault/general";
+function httpError(status, message) {
+  const error = new Error(message);
+  error.statusCode = status;
+  return error;
 }
 
-// @desc    Get signed upload parameters for Cloudinary
-// @route   POST /api/uploads/sign
-export const getUploadSignature = asyncHandler(async (req, res) => {
-  const { folder = "vaults", resourceType = "auto" } = req.body;
-
-  const validatedFolder = validateFolder(folder);
-  const timestamp = Math.floor(Date.now() / 1000);
-  const apiSecret = process.env.CLOUDINARY_API_SECRET;
-
-  if (!apiSecret || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_CLOUD_NAME) {
-    res.status(500);
-    throw new Error("Cloudinary environment variables are not configured");
+function assertVaultId(vaultId) {
+  if (typeof vaultId !== "string" || !/^[A-Za-z0-9_-]{4,64}$/.test(vaultId)) {
+    throw httpError(400, "A valid vaultId is required");
   }
+  return vaultId;
+}
 
-  // ⚠️  IMPORTANT: Only sign the params Cloudinary includes in its own string-to-sign.
-  //   • resource_type is a URL path segment (/image/upload vs /video/upload) — excluded from sig
-  //   • quality / fetch_format are eager-transformation params — excluded from sig
-  //   The string-to-sign must EXACTLY match what Cloudinary computes server-side.
-  const paramsToSign = {
-    folder: validatedFolder,
-    timestamp,
-  };
+function folderForVault(vaultId) {
+  return `${VAULT_FOLDER_PREFIX}/${vaultId}`;
+}
 
-  const sortedKeys = Object.keys(paramsToSign).sort();
-  const stringToSign = sortedKeys
-    .map((key) => `${key}=${paramsToSign[key]}`)
+function assertOwnedPublicId(publicId, vaultId) {
+  const prefix = `${folderForVault(vaultId)}/`;
+  if (typeof publicId !== "string" || !publicId.startsWith(prefix)) {
+    throw httpError(400, "publicId does not belong to this vault");
+  }
+  if (publicId.length > 300 || publicId.includes("..")) {
+    throw httpError(400, "Invalid publicId");
+  }
+  return publicId;
+}
+
+function signCloudinaryParams(params, apiSecret) {
+  const stringToSign = Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
     .join("&");
 
-  // Cloudinary signature spec: SHA1(sorted_param_string + api_secret)
-  // This is a plain SHA-1 hash — NOT HMAC. The secret is appended to the string.
-  const signature = crypto
-    .createHash("sha1")
-    .update(stringToSign + apiSecret)
-    .digest("hex");
+  return crypto.createHash("sha1").update(stringToSign + apiSecret).digest("hex");
+}
 
-  // Dev logging — shows exactly what will be signed so mismatches are immediately visible
-  if (process.env.NODE_ENV !== "production") {
-    console.log("\x1b[36m[Upload/Sign]\x1b[0m String to sign :", `'${stringToSign}'`);
-    console.log("\x1b[36m[Upload/Sign]\x1b[0m Signature       :", signature);
-    console.log("\x1b[36m[Upload/Sign]\x1b[0m resource_type   :", resourceType, "(URL path, not signed)");
-    console.log("\x1b[36m[Upload/Sign]\x1b[0m folder          :", validatedFolder);
-    console.log("\x1b[36m[Upload/Sign]\x1b[0m timestamp       :", timestamp);
+function cloudinaryCredentials() {
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+  const apiKey = process.env.CLOUDINARY_API_KEY;
+  const apiSecret = process.env.CLOUDINARY_API_SECRET;
+
+  if (!cloudName || !apiKey || !apiSecret) {
+    throw httpError(500, "Cloudinary environment variables are not configured");
   }
+
+  return { cloudName, apiKey, apiSecret };
+}
+
+function normalizeResourceType(resourceType) {
+  return resourceType === "video" || resourceType === "image" ? resourceType : "auto";
+}
+
+function parseFileSize(fileSize) {
+  const size = Number(fileSize);
+  if (!Number.isFinite(size) || size <= 0) {
+    throw httpError(400, "fileSize must be a positive number");
+  }
+  if (size > MAX_FILE_SIZE) {
+    throw httpError(413, `File exceeds the maximum allowed size of ${MAX_FILE_SIZE / (1024 * 1024)}MB`);
+  }
+  return Math.ceil(size);
+}
+
+async function assertVaultExists(vaultId) {
+  const exists = await Vault.exists({ vaultId });
+  if (!exists) {
+    throw httpError(404, "Vault not found");
+  }
+}
+
+export const getUploadSignature = asyncHandler(async (req, res) => {
+  const { vaultId, fileName, fileSize, resourceType = "auto" } = req.body;
+
+  assertVaultId(vaultId);
+  await assertVaultExists(vaultId);
+
+  if (typeof fileName !== "string" || !fileName.trim()) {
+    throw httpError(400, "fileName is required");
+  }
+
+  const size = parseFileSize(fileSize);
+  const { cloudName, apiKey, apiSecret } = cloudinaryCredentials();
+
+  const folder = folderForVault(vaultId);
+  const publicId = `${folder}/${crypto.randomUUID()}`;
+  const timestamp = Math.floor(Date.now() / 1000);
+
+  const paramsToSign = { folder, public_id: publicId, timestamp };
+  const signature = signCloudinaryParams(paramsToSign, apiSecret);
+
+  const chunked = size > SINGLE_UPLOAD_THRESHOLD;
+  const totalChunks = chunked ? Math.ceil(size / CHUNK_SIZE) : 1;
 
   res.json({
     success: true,
     signature,
     timestamp,
-    api_key: process.env.CLOUDINARY_API_KEY,
-    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-    folder: validatedFolder,
-    resource_type: resourceType,
+    api_key: apiKey,
+    cloud_name: cloudName,
+    folder,
+    resource_type: normalizeResourceType(resourceType),
+    public_id: publicId,
+    chunked,
+    chunk_size: CHUNK_SIZE,
+    total_chunks: totalChunks,
+    max_file_size: MAX_FILE_SIZE,
   });
 });
 
-// @desc    Delete media from Cloudinary
-// @route   DELETE /api/uploads/:publicId
-export const deleteUpload = asyncHandler(async (req, res) => {
-  const { publicId } = req.params;
-  const { resourceType = "image" } = req.query;
+export const getChunkedUploadSignature = asyncHandler(async (req, res) => {
+  const { vaultId, publicId, chunkIndex, totalChunks, fileSize, resourceType = "auto" } = req.body;
 
-  if (!publicId) {
-    res.status(400);
-    throw new Error("Public ID is required");
+  assertVaultId(vaultId);
+  assertOwnedPublicId(publicId, vaultId);
+  await assertVaultExists(vaultId);
+
+  const chunkCount = Number(totalChunks);
+  const index = Number(chunkIndex);
+
+  if (!Number.isInteger(chunkCount) || chunkCount < 1 || chunkCount > MAX_CHUNKS) {
+    throw httpError(400, "Invalid totalChunks");
+  }
+  if (!Number.isInteger(index) || index < 0 || index >= chunkCount) {
+    throw httpError(400, "Invalid chunkIndex");
   }
 
-  if (process.env.NODE_ENV !== "production") {
-    console.log("\x1b[36m[Upload/Delete]\x1b[0m publicId     :", publicId);
-    console.log("\x1b[36m[Upload/Delete]\x1b[0m resourceType :", resourceType);
+  const size = parseFileSize(fileSize);
+  const expectedChunks = Math.max(1, Math.ceil(size / CHUNK_SIZE));
+  if (chunkCount !== expectedChunks) {
+    throw httpError(400, "totalChunks does not match fileSize");
   }
 
-  const result = await cloudinary.uploader.destroy(publicId, {
-    resource_type: resourceType,
-  });
+  const { cloudName, apiKey, apiSecret } = cloudinaryCredentials();
+  const folder = folderForVault(vaultId);
+  const timestamp = Math.floor(Date.now() / 1000);
 
-  if (process.env.NODE_ENV !== "production") {
-    console.log("\x1b[36m[Upload/Delete]\x1b[0m Cloudinary result :", result);
-  }
+  // Cloudinary chunked uploads are authenticated exactly like a normal upload.
+  // The chunk boundaries travel in Content-Range / X-Unique-Upload-Id headers,
+  // not in the signed body, so they must not be added to the signature.
+  const paramsToSign = { folder, public_id: publicId, timestamp };
+  const signature = signCloudinaryParams(paramsToSign, apiSecret);
 
   res.json({
     success: true,
-    result,
+    signature,
+    timestamp,
+    api_key: apiKey,
+    cloud_name: cloudName,
+    folder,
+    resource_type: normalizeResourceType(resourceType),
+    public_id: publicId,
+    chunk_size: CHUNK_SIZE,
+    total_chunks: chunkCount,
   });
+});
+
+export const completeChunkedUpload = asyncHandler(async (req, res) => {
+  const { vaultId, publicId, resourceType = "auto" } = req.body;
+
+  assertVaultId(vaultId);
+  assertOwnedPublicId(publicId, vaultId);
+
+  const type = normalizeResourceType(resourceType);
+  const lookupType = type === "auto" ? "image" : type;
+
+  const result = await cloudinary.api.resource(publicId, {
+    resource_type: lookupType,
+  });
+
+  if (!result?.secure_url) {
+    throw httpError(502, "Cloudinary has not finished processing this upload");
+  }
+
+  res.json({ success: true, result });
+});
+
+export const deleteUpload = asyncHandler(async (req, res) => {
+  const { publicId, vaultId, resourceType = "image" } = req.body;
+
+  assertVaultId(vaultId);
+  assertOwnedPublicId(publicId, vaultId);
+
+  const result = await cloudinary.uploader.destroy(publicId, {
+    resource_type: resourceType === "video" ? "video" : "image",
+  });
+
+  res.json({ success: true, result });
 });

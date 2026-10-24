@@ -1,0 +1,219 @@
+import { useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Check, Copy, Share2, Save, Loader2, X } from 'lucide-react';
+import type { Vault } from './types';
+
+export function ShareDrawerContent({
+  vault,
+  shareEnabled,
+  shareMode,
+  setShareMode,
+  shareSelection,
+  shareSaving,
+  onToggleShare,
+  onSaveSelection,
+  publicLink,
+}: {
+  vault: Vault;
+  shareEnabled: boolean;
+  shareMode: 'full' | 'selected';
+  setShareMode: (mode: 'full' | 'selected') => void;
+  shareSelection: Set<string>;
+  shareSaving: boolean;
+  onToggleShare: (enabled: boolean) => Promise<void>;
+  onSaveSelection: () => Promise<void>;
+  publicLink: string;
+}) {
+  const [copiedId, setCopiedId] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  return (
+    <div className="flex-1 overflow-y-auto px-4 pt-6 pb-8">
+      <div className="space-y-8">
+
+        {/* Section 1: Full Access (ID + PW) */}
+        <section className="space-y-4">
+          <h3 className="text-[10px] font-bold text-vault-muted uppercase tracking-[0.2em]">Full Access Credentials</h3>
+          <div className="space-y-4 p-4 bg-vault-elevated/50 border border-vault-border">
+            <div>
+              <label className="text-[10px] text-vault-muted mb-1 block uppercase">Vault ID</label>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 text-xs font-mono text-vault-text truncate">{vault.id}</code>
+                <button
+                  onClick={() => { navigator.clipboard.writeText(vault.id); setCopiedId(true); setTimeout(() => setCopiedId(false), 2000); }}
+                  className="p-2 text-vault-muted hover:text-vault-text transition-colors"
+                >
+                  {copiedId ? <Check size={14} className="text-vault-success" /> : <Copy size={14} />}
+                </button>
+              </div>
+            </div>
+            <p className="text-[10px] text-vault-muted leading-relaxed">
+              Passwords are never stored in the browser or returned by the server. Share the Vault ID
+              with someone you trust, then give them the password through a separate secure channel.
+            </p>
+            <p className="text-[10px] text-vault-warning/80 leading-relaxed">
+              Note: this is not end-to-end encryption. Media URLs are public to anyone who has them.
+            </p>
+          </div>
+        </section>
+
+        {/* Section 2: Public Read-Only Access */}
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[10px] font-bold text-vault-muted uppercase tracking-[0.2em]">Public Share Link</h3>
+            <button
+              disabled={shareSaving}
+              onClick={() => onToggleShare(!shareEnabled)}
+              className={`text-[10px] px-3 py-1 font-bold uppercase transition-colors ${shareEnabled ? 'text-vault-success bg-vault-success/10 border border-vault-success/20' : 'text-vault-muted border border-vault-border'
+                }`}
+            >
+              {shareEnabled ? 'Enabled' : 'Disabled'}
+            </button>
+          </div>
+
+          {shareEnabled ? (
+            <div className="space-y-6 animate-in fade-in slide-in-from-top-2 duration-300">
+              <div className="p-4 bg-vault-elevated/50 border border-vault-border space-y-4">
+                <div>
+                  <label className="text-[10px] text-vault-muted mb-1 block uppercase">Shareable Link (Read-Only)</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      readOnly
+                      value={publicLink}
+                      className="flex-1 bg-transparent border-none text-xs text-vault-text focus:outline-none truncate"
+                    />
+                    <button
+                      onClick={() => { navigator.clipboard.writeText(publicLink); setCopiedLink(true); setTimeout(() => setCopiedLink(false), 2000); }}
+                      className="p-2 text-vault-muted hover:text-vault-text transition-colors"
+                    >
+                      {copiedLink ? <Check size={14} className="text-vault-success" /> : <Copy size={14} />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-vault-border space-y-4">
+                  <div>
+                    <label className="text-[10px] text-vault-muted mb-2 block uppercase">What to share?</label>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setShareMode('full')}
+                        className={`flex-1 py-2 text-[10px] font-bold uppercase border transition-colors ${shareMode === 'full' ? 'bg-vault-text text-vault-bg border-vault-text' : 'border-vault-border text-vault-muted hover:border-vault-muted'
+                          }`}
+                      >
+                        Full Vault
+                      </button>
+                      <button
+                        onClick={() => setShareMode('selected')}
+                        className={`flex-1 py-2 text-[10px] font-bold uppercase border transition-colors ${shareMode === 'selected' ? 'bg-vault-text text-vault-bg border-vault-text' : 'border-vault-border text-vault-muted hover:border-vault-muted'
+                          }`}
+                      >
+                        Selected Only
+                      </button>
+                    </div>
+                  </div>
+
+                  {shareMode === 'selected' && (
+                    <div className="space-y-4 animate-in fade-in zoom-in-95 duration-200">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[10px] text-vault-muted">{shareSelection.size} items selected</p>
+                      </div>
+                      <p className="text-[9px] text-vault-muted leading-tight">
+                        Select items in the vault behind this drawer. Items already shared are pre-checked.
+                      </p>
+                      <button
+                        onClick={onSaveSelection}
+                        disabled={shareSaving || shareSelection.size === 0}
+                        className="w-full py-2 bg-vault-accent text-vault-bg text-[10px] font-bold uppercase disabled:opacity-40 hover:opacity-90 transition-opacity flex items-center justify-center gap-1"
+                      >
+                        {shareSaving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+                        Save Selection ({shareSelection.size})
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <p className="text-[10px] text-vault-muted italic leading-relaxed">
+                Anyone with this link can view shared media. They cannot delete, upload, or star items.
+              </p>
+            </div>
+          ) : (
+            <div className="p-8 border border-dashed border-vault-border flex flex-col items-center justify-center gap-3 opacity-50">
+              <Share2 size={24} className="text-vault-muted" />
+              <p className="text-[10px] text-vault-muted uppercase tracking-widest text-center">Sharing is currently turned off</p>
+            </div>
+          )}
+        </section>
+
+      </div>
+    </div>
+  );
+}
+
+
+interface ShareDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  vault: Vault;
+  shareMode: 'full' | 'selected';
+  setShareMode: (mode: 'full' | 'selected') => void;
+  shareSelection: Set<string>;
+  shareSaving: boolean;
+  onToggleShare: (enabled: boolean) => Promise<void>;
+  onSaveSelection: () => Promise<void>;
+  publicLink: string;
+}
+
+/** Right-hand share drawer shell. Content lives in ShareDrawerContent. */
+export function ShareDrawer({
+  open,
+  onClose,
+  vault,
+  shareMode,
+  setShareMode,
+  shareSelection,
+  shareSaving,
+  onToggleShare,
+  onSaveSelection,
+  publicLink,
+}: ShareDrawerProps) {
+  return (
+    <AnimatePresence>
+      {open && (
+        <>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/40 lg:hidden"
+            onClick={onClose}
+          />
+          <motion.div
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+            className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-sm lg:max-w-md bg-vault-bg border-l border-vault-border flex flex-col shadow-2xl"
+          >
+            <div className="flex items-center gap-3 px-4 h-14 border-b border-vault-border">
+              <button onClick={onClose} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+                <X size={20} />
+              </button>
+              <span className="text-sm font-medium text-vault-text">Share Access</span>
+            </div>
+            <ShareDrawerContent
+              vault={vault}
+              shareEnabled={vault.shareEnabled || false}
+              shareMode={shareMode}
+              setShareMode={setShareMode}
+              shareSelection={shareSelection}
+              shareSaving={shareSaving}
+              onToggleShare={onToggleShare}
+              onSaveSelection={onSaveSelection}
+              publicLink={publicLink}
+            />
+          </motion.div>
+        </>
+      )}
+    </AnimatePresence>
+  );
+}

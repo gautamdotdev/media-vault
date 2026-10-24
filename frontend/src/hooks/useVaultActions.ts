@@ -1,0 +1,189 @@
+import { useCallback } from "react";
+import { useNavigate } from "react-router-dom";
+import { api } from "@/lib/api";
+import { db } from "@/lib/db";
+import { queryClient } from "@/lib/queryClient";
+import { clearSession } from "@/lib/session";
+import { clearOfflineVerifier } from "@/lib/offlineAuth";
+import { queueOperation } from "@/lib/sync";
+import { queueFilesForLaterUpload, uploadFilesToCloudinary } from "@/lib/cloudinaryUpload";
+import type { UploadProgress, UploadStage } from "@/lib/upload/uploadEngine";
+import { useVaultStore } from "@/stores/useVaultStore";
+import type { Vault } from "@/components/vault/types";
+
+export function useVaultActions(vaultId: string) {
+  const navigate = useNavigate();
+
+  const upsertVault = useVaultStore((state) => state.upsertVault);
+  const removeVault = useVaultStore((state) => state.removeVault);
+  const removeKnownVault = useVaultStore((state) => state.removeKnownVault);
+  const setSessionToken = useVaultStore((state) => state.setSessionToken);
+
+  const currentVault = useCallback((): Vault | undefined => {
+    return useVaultStore.getState().vaults[vaultId];
+  }, [vaultId]);
+
+  const commit = useCallback(
+    async (vault: Vault) => {
+      upsertVault(vault);
+      queryClient.setQueryData(["vault", vault.id], vault);
+      await db.saveVault(vault);
+    },
+    [upsertVault],
+  );
+
+  const lock = useCallback(() => {
+    clearSession(vaultId);
+    setSessionToken(vaultId, null);
+    navigate("/");
+  }, [navigate, setSessionToken, vaultId]);
+
+  const revokeAccess = useCallback(async () => {
+    clearSession(vaultId);
+    setSessionToken(vaultId, null);
+    await clearOfflineVerifier(vaultId);
+    await db.deleteVault(vaultId);
+    removeVault(vaultId);
+    removeKnownVault(vaultId);
+    navigate("/");
+  }, [navigate, removeKnownVault, removeVault, setSessionToken, vaultId]);
+
+  const refresh = useCallback(async () => {
+    // A manual sync must hit the network, not the persisted query cache.
+    const refreshed = await api.getVaultBySession(vaultId);
+    queryClient.setQueryData(["vault", vaultId], refreshed);
+    await commit(refreshed);
+  }, [commit, vaultId]);
+
+  const updateVault = useCallback(
+    async (vault: Vault) => {
+      let saved: Vault;
+      if (navigator.onLine) {
+        saved = await api.saveVault(vaultId, vault);
+      } else {
+        saved = vault;
+        await queueOperation("update", vaultId, vault);
+      }
+      await commit(saved);
+    },
+    [commit, vaultId],
+  );
+
+  const deleteVault = useCallback(async () => {
+    if (navigator.onLine) {
+      await api.deleteVault(vaultId);
+    } else {
+      await queueOperation("delete", vaultId, {});
+    }
+    clearSession(vaultId);
+    setSessionToken(vaultId, null);
+    await clearOfflineVerifier(vaultId);
+    await db.deleteVault(vaultId);
+    removeVault(vaultId);
+    removeKnownVault(vaultId);
+    queryClient.removeQueries({ queryKey: ["vault", vaultId] });
+    navigate("/");
+  }, [navigate, removeKnownVault, removeVault, setSessionToken, vaultId]);
+
+  const clearAllMedia = useCallback(async () => {
+    const current = currentVault();
+    if (!current) return;
+
+    let cleared: Vault;
+    if (navigator.onLine) {
+      cleared = await api.clearAllMedia(vaultId);
+    } else {
+      cleared = { ...current, media: [] };
+      await queueOperation("clear-media", vaultId, {});
+    }
+    await commit(cleared);
+  }, [commit, currentVault, vaultId]);
+
+  const removeMedia = useCallback(
+    async (mediaIds: string[]) => {
+      const current = currentVault();
+      if (!current) return;
+
+      let updated: Vault;
+      if (navigator.onLine) {
+        updated = await api.removeMedia(vaultId, mediaIds);
+      } else {
+        const removeSet = new Set(mediaIds);
+        updated = {
+          ...current,
+          media: current.media.filter((item) => !removeSet.has(item.id)),
+        };
+        await queueOperation("delete-media", vaultId, { ids: mediaIds });
+      }
+      await commit(updated);
+    },
+    [commit, currentVault, vaultId],
+  );
+
+  const toggleStar = useCallback(
+    async (mediaId: string) => {
+      const current = currentVault();
+      if (!current) return;
+
+      let updated: Vault;
+      if (navigator.onLine) {
+        updated = await api.toggleStar(vaultId, mediaId);
+      } else {
+        updated = {
+          ...current,
+          media: current.media.map((item) =>
+            item.id === mediaId ? { ...item, starred: !item.starred } : item,
+          ),
+        };
+        await queueOperation("toggle-star", vaultId, { mediaId });
+      }
+      await commit(updated);
+    },
+    [commit, currentVault, vaultId],
+  );
+
+  const uploadMedia = useCallback(
+    async (
+      files: File[],
+      onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
+    ): Promise<{ failed: number; queued?: boolean }> => {
+      if (!navigator.onLine) {
+        await queueFilesForLaterUpload(vaultId, files, onProgress);
+        return { failed: 0, queued: true };
+      }
+
+      const result = await uploadFilesToCloudinary({
+        files,
+        vaultId,
+        onProgress,
+        onFileComplete: async (media) => {
+          const updated = await api.addMediaToVault(vaultId, [media]);
+          await commit(updated);
+        },
+      });
+
+      if (result.failed.length > 0) {
+        throw new Error(
+          result.failed.length === 1
+            ? result.failed[0].error.message
+            : `${result.failed.length} of ${files.length} uploads failed`,
+        );
+      }
+
+      return { failed: result.failed.length };
+    },
+    [commit, vaultId],
+  );
+
+  return {
+    lock,
+    revokeAccess,
+    refresh,
+    updateVault,
+    deleteVault,
+    clearAllMedia,
+    removeMedia,
+    toggleStar,
+    uploadMedia,
+  };
+}

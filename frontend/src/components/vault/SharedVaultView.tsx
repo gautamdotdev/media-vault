@@ -27,7 +27,7 @@ export function SharedVaultView() {
     setRefreshing(true);
     try {
       const res = await api.getSharedVault(shareCode);
-      setVault({ ...res.vault, id: 'shared', password: '' });
+      setVault({ ...res.vault, id: 'shared' });
     } catch (err: any) {
       setError(err.message || 'Shared vault not found');
     } finally {

@@ -1,28 +1,38 @@
-import { useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, Check, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Eye, EyeOff, Check, X, Fingerprint, Loader2 } from 'lucide-react';
 import { PasswordStrengthMeter, getStrength } from './PasswordStrengthMeter';
 import { CopyChip } from './CopyChip';
 import { useToast } from './Toast';
-import { api } from '@/lib/api';
-import type { VaultMap } from './types';
+import { api, type CreateVaultResult } from '@/lib/api';
+import { setSession } from '@/lib/session';
+import { saveOfflineVerifier } from '@/lib/offlineAuth';
+import { useVaultStore } from '@/stores/useVaultStore';
+import { deviceHasPlatformAuthenticator, registerBiometricDevice } from '@/lib/biometricService';
 
 interface Props {
   onBack: () => void;
   onOpenVault: (id: string) => void;
   onVaultCreated: (id: string) => void;
-  vaults: VaultMap;
-  setVaults: (v: VaultMap) => void;
 }
 
-export function CreateVaultView({ onBack, onOpenVault, onVaultCreated, vaults, setVaults }: Props) {
+export function CreateVaultView({ onBack, onOpenVault, onVaultCreated }: Props) {
+  const upsertVault = useVaultStore((state) => state.upsertVault);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const [createdVault, setCreatedVault] = useState<CreateVaultResult | null>(null);
   const [creating, setCreating] = useState(false);
+  const [biometricRequired, setBiometricRequired] = useState(false);
+  const [biometricSupported, setBiometricSupported] = useState(false);
+  const [bioSetupState, setBioSetupState] = useState<'idle' | 'registering' | 'done' | 'failed'>('idle');
   const { showToast } = useToast();
+
+  useEffect(() => {
+    void deviceHasPlatformAuthenticator().then(setBiometricSupported);
+  }, []);
 
   const strength = getStrength(password);
   const passwordsMatch = password === confirmPassword && confirmPassword.length > 0;
@@ -31,14 +41,31 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated, vaults, s
   const handleCreate = async () => {
     try {
       setCreating(true);
-      const createdVault = await api.createVault({ name: name.trim(), password });
-      setVaults({
-        ...vaults,
-        [createdVault.id]: createdVault,
-      });
-      onVaultCreated(createdVault.id);
-      setCreatedId(createdVault.id);
+      const result = await api.createVault({ name: name.trim(), password, biometricRequired });
+      upsertVault(result.vault);
+      setSession(result.vault.id, result.token, result.expiresAt);
+      await saveOfflineVerifier(result.vault.id, password);
+      setCreatedVault(result);
+      onVaultCreated(result.vault.id);
+      setCreatedId(result.vault.id);
       showToast('success', 'Vault created');
+
+      if (biometricRequired) {
+        setBioSetupState('registering');
+        try {
+          await registerBiometricDevice(result.vault.id);
+          setBioSetupState('done');
+          showToast('success', 'Biometric unlock enabled');
+        } catch (error) {
+          setBioSetupState('failed');
+          showToast(
+            'error',
+            `Biometric setup was not completed: ${
+              error instanceof Error ? error.message : 'cancelled'
+            }. You can retry from Vault settings.`,
+          );
+        }
+      }
     } catch (error) {
       showToast('error', error instanceof Error ? error.message : 'Failed to create vault');
     } finally {
@@ -64,6 +91,42 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated, vaults, s
             <div className="flex justify-center mb-6">
               <CopyChip text={createdId} />
             </div>
+            {biometricRequired && (
+              <div className="mb-4 text-xs">
+                {bioSetupState === 'registering' && (
+                  <span className="inline-flex items-center gap-2 text-vault-muted">
+                    <Loader2 size={13} className="animate-spin" /> Waiting for biometric setup...
+                  </span>
+                )}
+                {bioSetupState === 'done' && (
+                  <span className="inline-flex items-center gap-2 text-vault-success">
+                    <Fingerprint size={13} /> Biometric unlock enabled
+                  </span>
+                )}
+                {bioSetupState === 'failed' && (
+                  <span className="text-vault-warning">
+                    Biometric setup not completed — retry from Vault settings.
+                  </span>
+                )}
+              </div>
+            )}
+            {createdVault?.recoveryCodes?.length ? (
+              <div className="mb-6 border border-vault-warning/30 bg-vault-warning/5 p-3 text-left">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-vault-warning mb-2">
+                  Recovery codes — save these now
+                </p>
+                <p className="text-[10px] text-vault-muted mb-2">
+                  Each code can be used once if biometric unlock is unavailable. They will not be shown again.
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {createdVault.recoveryCodes.map((code) => (
+                    <code key={code} className="text-[10px] font-mono text-vault-text bg-vault-elevated px-1.5 py-1">
+                      {code}
+                    </code>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             <div className="space-y-2">
               <button onClick={() => onOpenVault(createdId)} className="w-full py-2.5 bg-vault-accent text-vault-bg text-sm font-medium hover:opacity-90 transition-opacity">
                 Open vault
@@ -146,12 +209,41 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated, vaults, s
             </div>
           </div>
 
+          {biometricSupported && (
+            <div className="p-3 border border-vault-border bg-vault-surface flex items-start gap-3">
+              <Fingerprint size={18} className="text-vault-accent mt-0.5 flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm text-vault-text">Require biometric unlock</p>
+                <p className="text-[10px] text-vault-muted mt-1 leading-relaxed">
+                  Adds a second step after the password using this device's fingerprint,
+                  face, or screen lock. Recovery codes are generated as a backup.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={biometricRequired}
+                onClick={() => setBiometricRequired((value) => !value)}
+                className={`relative w-10 h-5 flex-shrink-0 transition-colors ${biometricRequired ? 'bg-vault-accent' : 'bg-vault-border'}`}
+              >
+                <span
+                  className={`absolute top-0.5 w-4 h-4 bg-vault-bg transition-transform ${biometricRequired ? 'translate-x-5' : 'translate-x-0.5'}`}
+                />
+              </button>
+            </div>
+          )}
+
           <button
             onClick={handleCreate}
             disabled={!canSubmit || creating}
             className="w-full py-2.5 bg-vault-accent text-vault-bg text-sm font-medium disabled:opacity-20 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
           >
-            {creating ? 'Creating...' : 'Create vault'}
+            {creating ? (
+              <span className="inline-flex items-center gap-2">
+                <Loader2 size={14} className="animate-spin" />
+                {bioSetupState === 'registering' ? 'Setting up biometrics...' : 'Creating...'}
+              </span>
+            ) : 'Create vault'}
           </button>
         </div>
       </div>

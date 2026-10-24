@@ -1,172 +1,435 @@
+import {
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
+} from "@simplewebauthn/server";
 import { BiometricCredential } from "../models/BiometricCredential.js";
+import { WebAuthnChallenge } from "../models/WebAuthnChallenge.js";
+import { Vault } from "../models/Vault.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { createVaultToken } from "../utils/session.js";
+import { env } from "../config/config.js";
 import crypto from "crypto";
+import { normalizeVault } from "../utils/vault.js";
+import {
+  generateRecoveryCodes,
+  hashRecoveryCode,
+  normalizeRecoveryCode,
+  verifyRecoveryCode,
+} from "../utils/password.js";
 
-// Helper to generate device ID from various sources
-function generateDeviceId(req) {
-  const userAgent = req.headers["user-agent"] || "unknown";
-  const hash = crypto.createHash("sha256").update(userAgent).digest("hex");
-  return hash.substring(0, 16);
+const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_MS = 15 * 60 * 1000;
+
+function expectedOrigin(req) {
+  const origins = new Set();
+  if (env.frontendUrl) origins.add(env.frontendUrl);
+  if (req.headers.origin) origins.add(req.headers.origin);
+  if (!env.isProduction) {
+    origins.add("http://localhost:5173");
+    origins.add("http://localhost:4173");
+  }
+  return [...origins];
 }
 
-// @desc    Register biometric credential
-// @route   POST /api/biometric/register
-// @body    { credentialId, publicKey, attestationObject, deviceName }
-export const registerBiometric = asyncHandler(async (req, res) => {
-  const { credentialId, publicKey, attestationObject, deviceName } = req.body;
+function assertVaultUsable(vault) {
+  if (!vault) {
+    const error = new Error("Vault not found");
+    error.statusCode = 404;
+    throw error;
+  }
+}
 
-  if (!credentialId || !publicKey) {
-    res.status(400);
-    throw new Error("Credential ID and public key are required");
+async function saveChallenge(vaultId, purpose, challenge) {
+  await WebAuthnChallenge.deleteMany({ vaultId, purpose });
+  await WebAuthnChallenge.create({
+    vaultId,
+    purpose,
+    challenge,
+    expiresAt: new Date(Date.now() + CHALLENGE_TTL_MS),
+  });
+}
+
+async function consumeChallenge(vaultId, purpose) {
+  const record = await WebAuthnChallenge.findOneAndDelete({ vaultId, purpose });
+  if (!record) {
+    const error = new Error("Challenge expired. Start again.");
+    error.statusCode = 400;
+    throw error;
+  }
+  return record.challenge;
+}
+
+async function issueSession(vault) {
+  return createVaultToken(vault.vaultId, {
+    purpose: "session",
+    amr: ["pwd", "webauthn"],
+  });
+}
+
+function isLocked(vault) {
+  return Boolean(
+    vault.security?.lockedUntil &&
+      new Date(vault.security.lockedUntil).getTime() > Date.now(),
+  );
+}
+
+async function registerFailedAttempt(vault) {
+  const security = vault.security || {};
+  security.failedAttempts = (security.failedAttempts || 0) + 1;
+  if (security.failedAttempts >= MAX_FAILED_ATTEMPTS) {
+    security.lockedUntil = new Date(Date.now() + LOCKOUT_MS);
+    security.failedAttempts = 0;
+  }
+  vault.security = security;
+  await vault.save();
+}
+
+async function clearFailedAttempts(vault) {
+  if (!vault.security) return;
+  vault.security.failedAttempts = 0;
+  vault.security.lockedUntil = null;
+  await vault.save();
+}
+
+// @desc    Begin WebAuthn registration for the authenticated vault
+// @route   POST /api/biometric/register/options
+export const beginRegistration = asyncHandler(async (req, res) => {
+  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  assertVaultUsable(vault);
+
+  let recoveryCodes = [];
+  if (!vault.security?.biometricRequired) {
+    // Turning biometrics on from settings: enable the requirement, create the
+    // WebAuthn user handle, and mint a first batch of recovery codes.
+    vault.security = vault.security || {};
+    vault.security.biometricRequired = true;
+    if (!vault.security.webauthnUserId) {
+      vault.security.webauthnUserId = crypto.randomBytes(32).toString("base64url");
+    }
+    if (!vault.security.recoveryCodeHashes?.length) {
+      recoveryCodes = generateRecoveryCodes(8);
+      vault.security.recoveryCodeHashes = await Promise.all(
+        recoveryCodes.map(hashRecoveryCode),
+      );
+    }
+    vault.status = "active";
+    vault.pendingExpiresAt = null;
+    await vault.save();
   }
 
-  const deviceId = generateDeviceId(req);
+  const existing = await BiometricCredential.find({ vaultId: vault.vaultId });
 
-  // Check if credential already exists
-  const existingCredential = await BiometricCredential.findOne({
-    credentialId,
+  const options = await generateRegistrationOptions({
+    rpName: env.webauthnRpName,
+    rpID: env.webauthnRpId,
+    userID: Buffer.from(vault.security.webauthnUserId, "base64url"),
+    userName: vault.vaultId,
+    userDisplayName: vault.name,
+    attestationType: "none",
+    excludeCredentials: existing.map((cred) => ({
+      id: cred.credentialId,
+      transports: cred.transports,
+    })),
+    authenticatorSelection: {
+      residentKey: "preferred",
+      userVerification: "required",
+    },
   });
 
-  if (existingCredential) {
-    res.status(400);
-    throw new Error("Biometric credential already registered");
+  await saveChallenge(vault.vaultId, "registration", options.challenge);
+
+  res.json({ success: true, options, recoveryCodes });
+});
+
+// @desc    Verify a WebAuthn registration response and store the credential
+// @route   POST /api/biometric/register/verify
+export const finishRegistration = asyncHandler(async (req, res) => {
+  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  assertVaultUsable(vault);
+
+  const challenge = await consumeChallenge(vault.vaultId, "registration");
+
+  let verification;
+  try {
+    verification = await verifyRegistrationResponse({
+      response: req.body.response,
+      expectedChallenge: challenge,
+      expectedOrigin: expectedOrigin(req),
+      expectedRPID: env.webauthnRpId,
+      requireUserVerification: true,
+    });
+  } catch (error) {
+    const wrapped = new Error(`Biometric registration failed: ${error.message}`);
+    wrapped.statusCode = 400;
+    throw wrapped;
   }
 
-  // Create new credential
-  const credential = await BiometricCredential.create({
-    credentialId,
-    deviceId,
-    publicKey,
-    attestationObject: attestationObject || null,
-    deviceName: deviceName || "Unknown Device",
-    signCount: 0,
-    isActive: true,
+  if (!verification.verified || !verification.registrationInfo) {
+    const error = new Error("Biometric registration could not be verified");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const { credential, credentialDeviceType, credentialBackedUp } =
+    verification.registrationInfo;
+
+  await BiometricCredential.create({
+    vaultId: vault.vaultId,
+    credentialId: credential.id,
+    publicKey: Buffer.from(credential.publicKey),
+    counter: credential.counter,
+    transports: credential.transports || [],
+    deviceName: req.body.deviceName || "This device",
+    deviceType: credentialDeviceType === "multiDevice" ? "multiDevice" : "singleDevice",
+    backedUp: Boolean(credentialBackedUp),
   });
+
+  vault.status = "active";
+  vault.pendingExpiresAt = null;
+  vault.security.biometricRequired = true;
+  await vault.save();
 
   res.status(201).json({
     success: true,
-    message: "Biometric credential registered successfully",
-    credential: {
-      credentialId: credential.credentialId,
-      deviceName: credential.deviceName,
-      registeredAt: credential.createdAt,
-    },
+    message: "Biometric unlock enabled",
+    vault: normalizeVault(vault),
   });
 });
 
-// @desc    Verify biometric credential (validate challenge response)
-// @route   POST /api/biometric/verify
-// @body    { credentialId, assertionData, signature }
-export const verifyBiometric = asyncHandler(async (req, res) => {
-  const { credentialId, signature } = req.body;
+// @desc    Begin WebAuthn authentication (after password verification)
+// @route   POST /api/biometric/authenticate/options
+export const beginAuthentication = asyncHandler(async (req, res) => {
+  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  assertVaultUsable(vault);
 
-  if (!credentialId) {
-    res.status(400);
-    throw new Error("Credential ID is required");
+  if (isLocked(vault)) {
+    res.status(423);
+    const retryAt = new Date(vault.security.lockedUntil).toISOString();
+    throw new Error(`Too many failed attempts. Try again after ${retryAt}.`);
   }
 
-  // Find the credential
-  const credential = await BiometricCredential.findOne({
-    credentialId,
-    isActive: true,
+  const credentials = await BiometricCredential.find({ vaultId: vault.vaultId });
+  if (credentials.length === 0) {
+    const error = new Error(
+      "No biometric device is registered for this vault. Use your recovery code or password.",
+    );
+    error.statusCode = 409;
+    throw error;
+  }
+
+  const options = await generateAuthenticationOptions({
+    rpID: env.webauthnRpId,
+    allowCredentials: credentials.map((cred) => ({
+      id: cred.credentialId,
+      transports: cred.transports,
+    })),
+    userVerification: "required",
   });
 
-  if (!credential) {
-    res.status(401);
-    throw new Error("Biometric credential not found or inactive");
+  await saveChallenge(vault.vaultId, "authentication", options.challenge);
+
+  res.json({ success: true, options });
+});
+
+// @desc    Verify a WebAuthn assertion and issue a full vault session
+// @route   POST /api/biometric/authenticate/verify
+export const finishAuthentication = asyncHandler(async (req, res) => {
+  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  assertVaultUsable(vault);
+
+  if (isLocked(vault)) {
+    res.status(423);
+    const retryAt = new Date(vault.security.lockedUntil).toISOString();
+    throw new Error(`Too many failed attempts. Try again after ${retryAt}.`);
   }
 
-  // For client-side verification, we just validate that the credential exists
-  // and return a verification token
-  // In production, you would validate the signature against the stored public key
+  const challenge = await consumeChallenge(vault.vaultId, "authentication");
+  const credentialId = req.body.response?.id;
 
-  // Update last verified timestamp
-  credential.lastVerified = new Date();
-  await credential.save();
+  const stored = await BiometricCredential.findOne({
+    vaultId: vault.vaultId,
+    credentialId,
+  });
 
-  // Generate a short-lived verification token
-  const verificationToken = crypto
-    .randomBytes(32)
-    .toString("hex")
-    .substring(0, 16);
-  const tokenExpiry = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
+  if (!stored) {
+    await registerFailedAttempt(vault);
+    const error = new Error("Unknown biometric credential");
+    error.statusCode = 401;
+    throw error;
+  }
+
+  let verification;
+  try {
+    verification = await verifyAuthenticationResponse({
+      response: req.body.response,
+      expectedChallenge: challenge,
+      expectedOrigin: expectedOrigin(req),
+      expectedRPID: env.webauthnRpId,
+      credential: {
+        id: stored.credentialId,
+        publicKey: stored.publicKey,
+        counter: stored.counter,
+        transports: stored.transports,
+      },
+      requireUserVerification: true,
+    });
+  } catch (error) {
+    await registerFailedAttempt(vault);
+    const wrapped = new Error(`Biometric verification failed: ${error.message}`);
+    wrapped.statusCode = 401;
+    throw wrapped;
+  }
+
+  if (!verification.verified) {
+    await registerFailedAttempt(vault);
+    const error = new Error("Biometric verification failed");
+    error.statusCode = 401;
+    throw error;
+  }
+
+  stored.counter = verification.authenticationInfo.newCounter;
+  stored.lastUsedAt = new Date();
+  if (req.body.deviceName) stored.deviceName = req.body.deviceName;
+  await stored.save();
+
+  await clearFailedAttempts(vault);
+  const session = await issueSession(vault);
 
   res.json({
     success: true,
-    message: "Biometric verification successful",
-    token: verificationToken,
-    expiresAt: tokenExpiry,
-    credential: {
-      credentialId: credential.credentialId,
-      deviceName: credential.deviceName,
-      lastVerified: credential.lastVerified,
-    },
+    vault: normalizeVault(vault),
+    token: session.token,
+    expiresAt: session.expiresAt,
   });
 });
 
-// @desc    Get biometric status
+// @desc    Use a single recovery code to unlock the vault
+// @route   POST /api/biometric/recover
+export const recoverWithCode = asyncHandler(async (req, res) => {
+  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  assertVaultUsable(vault);
+
+  if (isLocked(vault)) {
+    res.status(423);
+    const retryAt = new Date(vault.security.lockedUntil).toISOString();
+    throw new Error(`Too many failed attempts. Try again after ${retryAt}.`);
+  }
+
+  const code = normalizeRecoveryCode(req.body.recoveryCode);
+  const hashes = vault.security?.recoveryCodeHashes || [];
+  const index = await verifyRecoveryCode(code, hashes);
+
+  if (index === -1) {
+    await registerFailedAttempt(vault);
+    const error = new Error("Invalid recovery code");
+    error.statusCode = 401;
+    throw error;
+  }
+
+  // Recovery codes are one-time use.
+  hashes.splice(index, 1);
+  vault.security.recoveryCodeHashes = hashes;
+  if (hashes.length === 0) {
+    vault.security.biometricRequired = false;
+  }
+  await vault.save();
+
+  await clearFailedAttempts(vault);
+  const session = await issueSession(vault);
+
+  res.json({
+    success: true,
+    vault: normalizeVault(vault),
+    token: session.token,
+    expiresAt: session.expiresAt,
+    remainingRecoveryCodes: hashes.length,
+  });
+});
+
+// @desc    List registered biometric devices for the current vault
 // @route   GET /api/biometric/status
 export const getBiometricStatus = asyncHandler(async (req, res) => {
-  const deviceId = generateDeviceId(req);
+  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  assertVaultUsable(vault);
 
-  // Find credentials for this device
-  const credentials = await BiometricCredential.find({
-    deviceId,
-    isActive: true,
-  });
-
-  const isRegistered = credentials.length > 0;
+  const credentials = await BiometricCredential.find({ vaultId: vault.vaultId });
 
   res.json({
     success: true,
     biometric: {
-      isRegistered,
-      credentialCount: credentials.length,
-      credentials: credentials.map((c) => ({
-        credentialId: c.credentialId,
-        deviceName: c.deviceName,
-        registeredAt: c.createdAt,
-        lastVerified: c.lastVerified,
+      required: Boolean(vault.security?.biometricRequired),
+      hasRecoveryCodes: (vault.security?.recoveryCodeHashes?.length || 0) > 0,
+      remainingRecoveryCodes: vault.security?.recoveryCodeHashes?.length || 0,
+      credentials: credentials.map((cred) => ({
+        credentialId: cred.credentialId,
+        deviceName: cred.deviceName,
+        deviceType: cred.deviceType,
+        backedUp: cred.backedUp,
+        lastUsedAt: cred.lastUsedAt,
+        registeredAt: cred.createdAt,
       })),
     },
   });
 });
 
-// @desc    Clear biometric registration
-// @route   DELETE /api/biometric/:credentialId
-export const clearBiometric = asyncHandler(async (req, res) => {
+// @desc    Remove a registered biometric device
+// @route   DELETE /api/biometric/credentials/:credentialId
+export const deleteCredential = asyncHandler(async (req, res) => {
   const { credentialId } = req.params;
 
-  if (!credentialId) {
-    res.status(400);
-    throw new Error("Credential ID is required");
-  }
-
   const credential = await BiometricCredential.findOneAndDelete({
+    vaultId: req.vaultId,
     credentialId,
   });
 
   if (!credential) {
-    res.status(404);
-    throw new Error("Biometric credential not found");
+    const error = new Error("Biometric device not found");
+    error.statusCode = 404;
+    throw error;
   }
 
-  res.json({
-    success: true,
-    message: "Biometric credential removed successfully",
-  });
+  const remaining = await BiometricCredential.countDocuments({ vaultId: req.vaultId });
+  if (remaining === 0) {
+    const vault = await Vault.findOne({ vaultId: req.vaultId });
+    if (vault) {
+      vault.security.biometricRequired = false;
+      await vault.save();
+    }
+  }
+
+  res.json({ success: true, remaining });
 });
 
-// @desc    Clear all biometric credentials for device
+// @desc    Replace all recovery codes with a fresh batch (shown once)
+// @route   POST /api/biometric/recovery-codes
+export const regenerateRecoveryCodes = asyncHandler(async (req, res) => {
+  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  assertVaultUsable(vault);
+
+  const codes = generateRecoveryCodes(8);
+  vault.security.recoveryCodeHashes = await Promise.all(codes.map(hashRecoveryCode));
+  await vault.save();
+
+  res.json({ success: true, recoveryCodes: codes });
+});
+
+// @desc    Turn off biometric unlock and remove registered devices
 // @route   DELETE /api/biometric
-export const clearAllBiometric = asyncHandler(async (req, res) => {
-  const deviceId = generateDeviceId(req);
+export const disableBiometric = asyncHandler(async (req, res) => {
+  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  assertVaultUsable(vault);
 
-  const result = await BiometricCredential.deleteMany({ deviceId });
+  await BiometricCredential.deleteMany({ vaultId: vault.vaultId });
+  await WebAuthnChallenge.deleteMany({ vaultId: vault.vaultId });
 
-  res.json({
-    success: true,
-    message: "All biometric credentials removed",
-    deletedCount: result.deletedCount,
-  });
+  vault.security.biometricRequired = false;
+  vault.security.recoveryCodeHashes = [];
+  vault.status = "active";
+  vault.pendingExpiresAt = null;
+  await vault.save();
+
+  res.json({ success: true, vault: normalizeVault(vault) });
 });

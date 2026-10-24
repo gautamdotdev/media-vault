@@ -9,13 +9,18 @@ export interface MediaItem {
   starred: boolean;
   url: string | null;
   duration?: string;
+  cloudinaryPublicId?: string | null;
+}
+
+export interface VaultSecurity {
+  biometricRequired: boolean;
+  hasRecoveryCodes: boolean;
 }
 
 export interface Vault {
   id: string;
   name: string;
   description?: string;
-  password: string;
   media: MediaItem[];
   themeColor: string;
   shareCode?: string;
@@ -24,6 +29,9 @@ export interface Vault {
     type: 'full' | 'selected';
     sharedIds: string[];
   };
+  status?: 'active' | 'pending';
+  pendingExpiresAt?: string | null;
+  security?: VaultSecurity;
 }
 
 export type VaultMap = Record<string, Vault>;

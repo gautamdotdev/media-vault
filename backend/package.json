@@ -7,13 +7,17 @@
     "dev": "node --watch index.js",
     "start": "node index.js"
   },
-
   "dependencies": {
+    "@simplewebauthn/server": "^14.0.3",
+    "bcryptjs": "^3.0.3",
     "cloudinary": "^2.8.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.7.1",
+    "jose": "^6.2.13",
     "mongoose": "^8.19.1",
-    "multer": "^2.0.2"
+    "multer": "^2.0.2",
+    "zod": "^4.6.7"
   }
 }

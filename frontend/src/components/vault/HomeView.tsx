@@ -1,7 +1,5 @@
 import { useState } from "react";
 import { Search, X, Lock, ChevronRight, Plus, Unlock } from "lucide-react";
-import { BiometricVerification } from "./BiometricVerification";
-import { useToast } from "./Toast";
 import { VaultCardSkeleton } from "./Skeletons";
 import type { VaultMap, ViewState } from "./types";
 
@@ -15,9 +13,6 @@ interface HomeViewProps {
 export function HomeView({ vaults, onOpenVault, onNavigate, isLoading }: HomeViewProps) {
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [bioVerificationOpen, setBioVerificationOpen] = useState(false);
-  const [pendingVaultId, setPendingVaultId] = useState<string | null>(null);
-  const { showToast } = useToast();
 
   const vaultEntries = Object.entries(vaults).filter(([id, v]) => {
     if (!search) return true;
@@ -131,25 +126,10 @@ export function HomeView({ vaults, onOpenVault, onNavigate, isLoading }: HomeVie
         )}
       </div>
 
-      <BiometricVerification
-        open={bioVerificationOpen}
-        onOpenChange={setBioVerificationOpen}
-        onSuccess={() => {
-          if (pendingVaultId) {
-            onOpenVault(pendingVaultId);
-            setPendingVaultId(null);
-          }
-        }}
-        onError={(error) => {
-          showToast("error", `Verification Failed: ${error}`);
-          setPendingVaultId(null);
-        }}
-      />
     </div>
   );
 
   function handleVaultClick(id: string) {
-    setPendingVaultId(id);
-    setBioVerificationOpen(true);
+    onOpenVault(id);
   }
 }

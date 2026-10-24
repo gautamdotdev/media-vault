@@ -1,8 +1,6 @@
 import { Vault } from "../models/Vault.js";
-import {
-  deleteCloudinaryAsset,
-  uploadFileToCloudinary,
-} from "../services/cloudinaryService.js";
+import { BiometricCredential } from "../models/BiometricCredential.js";
+import { deleteCloudinaryAsset } from "../services/cloudinaryService.js";
 import {
   makeVaultId,
   normalizeVault,
@@ -11,7 +9,38 @@ import {
   normalizeSharedVault,
 } from "../utils/vault.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { createVaultToken } from "../utils/session.js";
+import {
+  generateRecoveryCodes,
+  hashPassword,
+  hashRecoveryCode,
+  verifyPassword,
+} from "../utils/password.js";
 import crypto from "crypto";
+
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_MS = 15 * 60 * 1000;
+const BIOMETRIC_SETUP_MS = 15 * 60 * 1000;
+
+function isLocked(vault) {
+  const lockedUntil = vault.security?.lockedUntil;
+  return Boolean(lockedUntil && new Date(lockedUntil).getTime() > Date.now());
+}
+
+async function registerFailedAttempt(vault) {
+  const security = vault.security || {};
+  security.failedAttempts = (security.failedAttempts || 0) + 1;
+  if (security.failedAttempts >= MAX_FAILED_ATTEMPTS) {
+    security.lockedUntil = new Date(Date.now() + LOCKOUT_MS);
+    security.failedAttempts = 0;
+  }
+  vault.security = security;
+  await vault.save();
+}
+
+async function issueSession(vault, amr = ["pwd"]) {
+  return createVaultToken(vault.vaultId, { purpose: "session", amr });
+}
 
 // @desc    Get health status
 // @route   GET /api/health
@@ -22,7 +51,9 @@ export const getHealth = asyncHandler(async (_req, res) => {
 // @desc    Get multiple vaults by IDs
 // @route   GET /api/vaults?ids=id1,id2
 export const getVaults = asyncHandler(async (req, res) => {
-  const rawIds = typeof req.query.ids === "string" ? req.query.ids : "";
+  const rawIds = typeof (req.validatedQuery?.ids ?? req.query.ids) === "string"
+    ? (req.validatedQuery?.ids ?? req.query.ids)
+    : "";
   const ids = rawIds
     .split(",")
     .map((id) => id.trim())
@@ -32,9 +63,13 @@ export const getVaults = asyncHandler(async (req, res) => {
     return res.json({ success: true, vaults: {} });
   }
 
-  const vaults = await Vault.find({ vaultId: { $in: ids } }).sort({
-    updatedAt: -1,
-  });
+  // A session only authorises its own vault. Multi-vault clients call this once
+  // per authenticated vault, so intersect the requested IDs with req.vaultId.
+  if (!ids.includes(req.vaultId)) {
+    return res.json({ success: true, vaults: {} });
+  }
+
+  const vaults = await Vault.find({ vaultId: req.vaultId });
   res.json({
     success: true,
     vaults: toVaultMap(vaults.map(normalizeVault)),
@@ -44,7 +79,7 @@ export const getVaults = asyncHandler(async (req, res) => {
 // @desc    Create a new vault
 // @route   POST /api/vaults
 export const createVault = asyncHandler(async (req, res) => {
-  const { name, password, description = "" } = req.body;
+  const { name, password, description = "", biometricRequired = false } = req.body;
 
   if (!name || !password) {
     res.status(400);
@@ -57,18 +92,39 @@ export const createVault = asyncHandler(async (req, res) => {
     vaultId = makeVaultId();
   }
 
+  const passwordHash = await hashPassword(password);
+  const recoveryCodes = biometricRequired ? generateRecoveryCodes(8) : [];
+  const recoveryCodeHashes = await Promise.all(recoveryCodes.map(hashRecoveryCode));
+
   const vault = await Vault.create({
     vaultId,
     name: String(name).trim(),
     description: String(description).trim(),
-    password,
+    password: passwordHash,
     themeColor: "#ffffff",
     media: [],
+    status: biometricRequired ? "pending" : "active",
+    pendingExpiresAt: biometricRequired ? new Date(Date.now() + BIOMETRIC_SETUP_MS) : null,
+    security: {
+      biometricRequired: Boolean(biometricRequired),
+      webauthnUserId: biometricRequired
+        ? crypto.randomBytes(32).toString("base64url")
+        : null,
+      recoveryCodeHashes,
+      failedAttempts: 0,
+      lockedUntil: null,
+    },
   });
+
+  const session = await issueSession(vault);
 
   res.status(201).json({
     success: true,
     vault: normalizeVault(vault),
+    token: session.token,
+    expiresAt: session.expiresAt,
+    setupRequired: Boolean(biometricRequired),
+    recoveryCodes,
   });
 });
 
@@ -83,26 +139,112 @@ export const accessVault = asyncHandler(async (req, res) => {
   }
 
   const vault = await Vault.findOne({ vaultId });
-  if (!vault || vault.password !== password) {
+  if (!vault) {
     res.status(401);
     throw new Error("Incorrect Vault ID or password");
   }
 
+  if (isLocked(vault)) {
+    res.status(423);
+    const retryAt = new Date(vault.security.lockedUntil).toISOString();
+    throw new Error(`Too many failed attempts. Try again after ${retryAt}.`);
+  }
+
+  const { valid, needsRehash } = await verifyPassword(password, vault.password);
+  if (!valid) {
+    await registerFailedAttempt(vault);
+    res.status(401);
+    throw new Error("Incorrect Vault ID or password");
+  }
+
+  if (needsRehash) {
+    vault.password = await hashPassword(password);
+  }
+
+  if (vault.security?.failedAttempts) vault.security.failedAttempts = 0;
+  if (vault.security?.lockedUntil) vault.security.lockedUntil = null;
+  await vault.save();
+
+  let biometricRequired = Boolean(vault.security?.biometricRequired);
+
+  // A setup window that expired must not strand the vault. Turn biometrics off
+  // so the owner can still get in with their password.
+  if (
+    biometricRequired &&
+    vault.status === "pending" &&
+    vault.pendingExpiresAt &&
+    new Date(vault.pendingExpiresAt).getTime() <= Date.now()
+  ) {
+    biometricRequired = false;
+    vault.security.biometricRequired = false;
+    vault.security.recoveryCodeHashes = [];
+    vault.status = "active";
+    vault.pendingExpiresAt = null;
+    await vault.save();
+  }
+
+  // If the last registered device was removed, fall back to password-only.
+  if (biometricRequired && vault.status === "active") {
+    const credentialCount = await BiometricCredential.countDocuments({
+      vaultId: vault.vaultId,
+    });
+    if (credentialCount === 0) {
+      biometricRequired = false;
+      vault.security.biometricRequired = false;
+      await vault.save();
+    }
+  }
+
+  // Phase 1 of a biometric unlock: the password is correct, but a WebAuthn
+  // assertion is still required. The pending token can only request/complete
+  // one authentication ceremony.
+  if (biometricRequired && vault.status === "active") {
+    const pending = await createVaultToken(vault.vaultId, {
+      purpose: "pending-biometric",
+      ttl: "5m",
+      amr: ["pwd"],
+    });
+    return res.json({
+      success: true,
+      biometricRequired: true,
+      vaultId: vault.vaultId,
+      pendingToken: pending.token,
+      expiresAt: pending.expiresAt,
+    });
+  }
+
+  const session = await issueSession(vault);
+
   res.json({
     success: true,
     vault: normalizeVault(vault),
+    token: session.token,
+    expiresAt: session.expiresAt,
+    setupRequired: biometricRequired && vault.status === "pending",
   });
+});
+
+// @desc    Get the current vault for a valid session token
+// @route   GET /api/vaults/:vaultId
+export const getVaultBySession = asyncHandler(async (req, res) => {
+  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  if (!vault) {
+    res.status(404);
+    throw new Error("Vault not found");
+  }
+  res.json({ success: true, vault: normalizeVault(vault) });
 });
 
 // @desc    Get vault media with pagination
 // @route   GET /api/vaults/:vaultId/media
 export const getVaultMedia = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
-  const page = parseInt(req.query.page) || 1;
-  const limit = parseInt(req.query.limit) || 20;
-  const filter = req.query.filter || 'all';
-  const sort = req.query.sort || 'newest';
-  const search = req.query.search || '';
+  const query = req.validatedQuery ?? req.query;
+  const page = parseInt(query.page) || 1;
+  const limit = parseInt(query.limit) || 20;
+  const filter = query.filter || 'all';
+  const sort = query.sort || 'newest';
+  const search = query.search || '';
 
   const vault = await Vault.findOne({ vaultId });
   if (!vault) {
@@ -161,10 +303,11 @@ export const getVaultMedia = asyncHandler(async (req, res) => {
 // @route   GET /api/public/vault/:shareCode/media
 export const getSharedVaultMedia = asyncHandler(async (req, res) => {
   const { shareCode } = req.params;
-  const page = parseInt(req.query.page) || 1;
-  const limit = parseInt(req.query.limit) || 20;
-  const filter = req.query.filter || 'all';
-  const search = req.query.search || '';
+  const query = req.validatedQuery ?? req.query;
+  const page = parseInt(query.page) || 1;
+  const limit = parseInt(query.limit) || 20;
+  const filter = query.filter || 'all';
+  const search = query.search || '';
 
   const vault = await Vault.findOne({ shareCode, shareEnabled: true });
 
@@ -174,6 +317,12 @@ export const getSharedVaultMedia = asyncHandler(async (req, res) => {
   }
 
   let media = [...vault.media];
+
+  // If share type is 'selected', only show media in sharedIds
+  if (vault.shareConfig?.type === 'selected' && Array.isArray(vault.shareConfig.sharedIds)) {
+    const sharedIdsSet = new Set(vault.shareConfig.sharedIds.map(id => id.toString()));
+    media = media.filter(m => sharedIdsSet.has(m._id.toString()));
+  }
 
   if (filter === 'images') media = media.filter(m => m.type === 'image');
   else if (filter === 'videos') media = media.filter(m => m.type === 'video');
@@ -216,10 +365,11 @@ export const updateVault = asyncHandler(async (req, res) => {
 
   if (name !== undefined) vault.name = String(name).trim();
   if (description !== undefined) vault.description = String(description).trim();
-  if (password !== undefined) vault.password = password;
+  if (password !== undefined) vault.password = await hashPassword(password);
   if (themeColor !== undefined) vault.themeColor = themeColor;
 
   if (Array.isArray(media)) {
+    const newMediaIds = new Set(media.map((m) => m.id));
     vault.media = media.map((m) => ({
       _id: m.id,
       type: m.type,
@@ -231,6 +381,11 @@ export const updateVault = asyncHandler(async (req, res) => {
       duration: m.duration,
       cloudinaryPublicId: m.cloudinaryPublicId,
     }));
+
+    // Prune sharedIds if in 'selected' mode
+    if (vault.shareConfig?.type === 'selected' && Array.isArray(vault.shareConfig.sharedIds)) {
+      vault.shareConfig.sharedIds = vault.shareConfig.sharedIds.filter(id => newMediaIds.has(id));
+    }
   }
 
   await vault.save();
@@ -246,8 +401,8 @@ export const uploadMedia = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
   const { media } = req.body;
 
-  const exists = await Vault.exists({ vaultId });
-  if (!exists) {
+  const vault = await Vault.findOne({ vaultId });
+  if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
   }
@@ -273,10 +428,23 @@ export const uploadMedia = asyncHandler(async (req, res) => {
     ...(m.duration != null ? { duration: String(m.duration) } : {}),
   }));
 
+  // Idempotent metadata save: retries (and duplicate chunk completions) must not
+  // append the same Cloudinary asset twice.
+  const existingPublicIds = new Set(
+    vault.media.map((m) => m.cloudinaryPublicId).filter(Boolean),
+  );
+  const newMedia = validMedia.filter(
+    (m) => !m.cloudinaryPublicId || !existingPublicIds.has(m.cloudinaryPublicId),
+  );
+
+  if (!newMedia.length) {
+    return res.json({ success: true, vault: normalizeVault(vault), deduplicated: true });
+  }
+
   // Atomic prepend
   const updated = await Vault.findOneAndUpdate(
     { vaultId },
-    { $push: { media: { $each: validMedia, $position: 0 } } },
+    { $push: { media: { $each: newMedia, $position: 0 } } },
     { new: true },
   );
 
@@ -290,49 +458,6 @@ export const uploadMedia = asyncHandler(async (req, res) => {
     vault: normalizeVault(updated),
   });
 });
-
-// @desc    Get Cloudinary signed upload signature
-// @route   POST /api/uploads/sign
-export const getUploadSignature = asyncHandler(async (req, res) => {
-  const { folder = "vaults", resourceType = "auto" } = req.body;
-
-  const timestamp = Math.floor(Date.now() / 1000);
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-  const apiKey = process.env.CLOUDINARY_API_KEY;
-  const apiSecret = process.env.CLOUDINARY_API_SECRET;
-
-  if (!cloudName || !apiKey || !apiSecret) {
-    res.status(500);
-    throw new Error("Cloudinary configuration missing");
-  }
-
-  // Only sign folder + timestamp.
-  // resource_type is a URL path segment (/image/upload) → excluded from signature.
-  // quality / fetch_format are transformation params → excluded from signature.
-  const paramsToSign = { folder, timestamp };
-
-  // Cloudinary spec: SHA1(sorted_param_string + api_secret)  — plain hash, NOT HMAC
-  const stringToSign = Object.keys(paramsToSign)
-    .sort()
-    .map((key) => `${key}=${paramsToSign[key]}`)
-    .join("&");
-
-  const signature = crypto
-    .createHash("sha1")
-    .update(stringToSign + apiSecret)
-    .digest("hex");
-
-  res.json({
-    success: true,
-    signature,
-    timestamp,
-    api_key: apiKey,
-    cloud_name: cloudName,
-    folder,
-    resource_type: resourceType,
-  });
-});
-
 
 // @desc    Toggle star on media item
 // @route   PATCH /api/vaults/:vaultId/media/:mediaId/star
@@ -382,6 +507,12 @@ export const deleteMedia = asyncHandler(async (req, res) => {
   }
 
   vault.media = vault.media.filter((m) => !removeSet.has(m._id.toString()));
+
+  // Prune sharedIds if in 'selected' mode
+  if (vault.shareConfig?.type === 'selected' && Array.isArray(vault.shareConfig.sharedIds)) {
+    vault.shareConfig.sharedIds = vault.shareConfig.sharedIds.filter(id => !removeSet.has(id));
+  }
+
   await vault.save();
 
   res.json({
@@ -408,6 +539,12 @@ export const clearAllMedia = asyncHandler(async (req, res) => {
   }
 
   vault.media = [];
+
+  // Clear sharedIds when all media is removed
+  if (vault.shareConfig?.type === 'selected') {
+    vault.shareConfig.sharedIds = [];
+  }
+
   await vault.save();
 
   res.json({
@@ -460,6 +597,15 @@ export const updateShareSettings = asyncHandler(async (req, res) => {
 
   vault.shareEnabled = !!shareEnabled;
   if (shareConfig) {
+    // Validate sharedIds exist in vault when type is 'selected'
+    if (shareConfig.type === 'selected' && Array.isArray(shareConfig.sharedIds)) {
+      const validIds = new Set(vault.media.map(m => m._id.toString()));
+      const invalidIds = shareConfig.sharedIds.filter(id => !validIds.has(id));
+      if (invalidIds.length > 0) {
+        res.status(400);
+        throw new Error(`Invalid sharedIds: ${invalidIds.join(", ")} not found in vault`);
+      }
+    }
     vault.shareConfig = shareConfig;
   }
 
@@ -499,7 +645,10 @@ export const batchSyncVaults = asyncHandler(async (req, res) => {
     throw new Error("vaultIds array is required");
   }
 
-  const vaults = await Vault.find({ vaultId: { $in: vaultIds } });
+  // Only the authenticated vault can be read with this session.
+  const vaults = vaultIds.includes(req.vaultId)
+    ? await Vault.find({ vaultId: req.vaultId })
+    : [];
   const vaultMap = {};
   vaults.forEach((v) => {
     vaultMap[v.vaultId] = normalizeVault(v);

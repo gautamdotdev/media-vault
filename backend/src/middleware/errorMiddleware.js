@@ -7,6 +7,17 @@ export const errorMiddleware = (err, req, res, next) => {
 
   // Build user-friendly messages for known upstream errors
   let message = err.message || "Internal Server Error";
+  if (err.code === "ERR_JWT_EXPIRED") {
+    statusCode = 401;
+    message = "Session expired. Please unlock the vault again.";
+  } else if (
+    err.code === "ERR_JWT_INVALID" ||
+    err.code === "ERR_JWS_INVALID" ||
+    err.code === "ERR_JWS_SIGNATURE_VERIFICATION_FAILED"
+  ) {
+    statusCode = 401;
+    message = "Invalid session. Please unlock the vault again.";
+  }
   if (statusCode === 413 || (message && message.includes("413"))) {
     statusCode = 413;
     message =
@@ -22,10 +33,4 @@ export const errorMiddleware = (err, req, res, next) => {
     success: false,
     message,
   });
-};
-
-export const notFound = (req, res, next) => {
-  const error = new Error(`Not Found - ${req.originalUrl}`);
-  error.statusCode = 404;
-  next(error);
 };

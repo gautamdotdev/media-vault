@@ -1,0 +1,132 @@
+import { z } from "zod";
+
+const vaultIdPattern = /^[A-Za-z0-9_-]{4,64}$/;
+
+export const vaultIdParams = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+});
+
+const mediaItemSchema = z.object({
+  id: z.string().min(1).optional(),
+  type: z.enum(["image", "video"]),
+  name: z.string().min(1).max(500),
+  size: z.string().min(1).max(50),
+  date: z.string().min(1).max(64).optional(),
+  starred: z.boolean().optional(),
+  url: z.string().min(1).max(2000).nullable().optional(),
+  duration: z.string().max(50).optional(),
+  cloudinaryPublicId: z.string().min(1).max(300).nullable().optional(),
+  public_id: z.string().min(1).max(300).optional(),
+});
+
+export const createVaultSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  password: z.string().min(8).max(200),
+  description: z.string().max(500).optional(),
+  biometricRequired: z.boolean().optional(),
+});
+
+export const accessVaultSchema = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+  password: z.string().min(1).max(200),
+});
+
+export const updateVaultSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  description: z.string().max(500).optional(),
+  password: z.string().min(8).max(200).optional(),
+  themeColor: z.string().max(32).optional(),
+  media: z.array(mediaItemSchema).max(10000).optional(),
+});
+
+export const uploadMediaSchema = z.object({
+  media: z.array(mediaItemSchema).min(1).max(100),
+});
+
+export const deleteMediaSchema = z.object({
+  ids: z.array(z.string().min(1).max(100)).min(1).max(500),
+});
+
+export const shareSettingsSchema = z.object({
+  shareEnabled: z.boolean(),
+  shareConfig: z
+    .object({
+      type: z.enum(["full", "selected"]),
+      sharedIds: z.array(z.string().min(1).max(100)).max(10000),
+    })
+    .optional(),
+});
+
+export const toggleStarParams = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+  mediaId: z.string().min(1).max(100),
+});
+
+export const getVaultsQuerySchema = z.object({
+  ids: z.string().max(2000).optional(),
+});
+
+export const getMediaQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(100000).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  filter: z.enum(["all", "images", "videos", "starred"]).optional(),
+  sort: z.enum(["newest", "oldest", "name", "size"]).optional(),
+  search: z.string().max(200).optional(),
+});
+
+export const shareCodeParams = z.object({
+  shareCode: z.string().min(1).max(64),
+});
+
+export const batchSyncSchema = z.object({
+  vaultIds: z.array(z.string().regex(vaultIdPattern)).min(1).max(200),
+});
+
+export const uploadSignatureSchema = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+  fileName: z.string().min(1).max(500),
+  fileSize: z.coerce.number().positive().max(500 * 1024 * 1024),
+  resourceType: z.enum(["image", "video", "auto"]).optional(),
+});
+
+export const chunkSignatureSchema = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+  publicId: z.string().min(1).max(300),
+  chunkIndex: z.coerce.number().int().min(0).max(1000),
+  totalChunks: z.coerce.number().int().min(1).max(1000),
+  fileSize: z.coerce.number().positive().max(500 * 1024 * 1024),
+  resourceType: z.enum(["image", "video", "auto"]).optional(),
+});
+
+export const completeChunkedSchema = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+  publicId: z.string().min(1).max(300),
+  resourceType: z.enum(["image", "video", "auto"]).optional(),
+});
+
+export const deleteUploadParams = z.object({
+  publicId: z.string().min(1).max(300),
+});
+
+export const deleteUploadQuerySchema = z.object({
+  resourceType: z.enum(["image", "video"]).optional(),
+});
+
+export const deleteUploadSchema = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+  publicId: z.string().min(1).max(300),
+  resourceType: z.enum(["image", "video"]).optional(),
+});
+
+export const webauthnVerifySchema = z.object({
+  response: z.any(),
+  deviceName: z.string().max(100).optional(),
+});
+
+export const recoveryCodeSchema = z.object({
+  recoveryCode: z.string().min(4).max(64),
+});
+
+export const credentialParams = z.object({
+  credentialId: z.string().min(1).max(300),
+});
