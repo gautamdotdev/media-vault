@@ -24,25 +24,67 @@ const app = express();
 app.set("trust proxy", 1);
 
 // Security and utility middleware
-const exactOrigins = new Set([
-  "http://localhost:5173",
-  process.env.FRONTEND_URL,
-].filter(Boolean));
+// Normalize so values like "https://app.vercel.app/" (trailing slash) or with a
+// path still match the Origin header sent by browsers (scheme + host only).
+const normalizeOrigin = (value) => {
+  if (!value) return null;
+  try {
+    return new URL(value.trim()).origin;
+  } catch {
+    return null;
+  }
+};
 
-const isPreviewOrigin = (origin) => 
-  origin.startsWith("https://mediavault-") && origin.endsWith(".vercel.app");
+const configuredOrigins = [
+  // Local dev servers
+  "http://localhost:5173",
+  "http://localhost:4173",
+  // Production frontend
+  "https://mediavault-cyan.vercel.app",
+  // Comma-separated list for additional deployments (optional)
+  ...(process.env.FRONTEND_URLS || "").split(","),
+  process.env.FRONTEND_URL,
+]
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const allowedOrigins = new Set(configuredOrigins);
+
+// Vercel preview deployments for this project, e.g.
+// https://mediavault-git-feature-team.vercel.app
+const previewOriginPattern =
+  /^https:\/\/media-?vault-[a-z0-9-]+\.vercel\.app$/i;
+
+const isAllowedOrigin = (origin) => {
+  const normalized = normalizeOrigin(origin);
+  if (!normalized) return false;
+  return (
+    allowedOrigins.has(normalized) || previewOriginPattern.test(normalized)
+  );
+};
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || exactOrigins.has(origin) || isPreviewOrigin(origin)) {
+      if (!origin || isAllowedOrigin(origin)) {
         callback(null, true);
       } else {
+        console.warn(`[cors] Blocked request from origin: ${origin}`);
         callback(null, false);
       }
     },
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-Requested-With",
+      "Accept",
+      "Content-Range",
+      "X-Unique-Upload-Id",
+    ],
+    credentials: true,
+    maxAge: 86400,
+    optionsSuccessStatus: 204,
   }),
 );
 

@@ -34,7 +34,8 @@ Backend (`backend/.env`):
 | --- | --- |
 | `MONGO_URI` | MongoDB connection string |
 | `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | Cloudinary credentials |
-| `FRONTEND_URL` | Allowed origin (e.g. `https://your-app.vercel.app`) |
+| `FRONTEND_URL` | Allowed origin (e.g. `https://mediavault-cyan.vercel.app`) |
+| `FRONTEND_URLS` | Optional comma-separated list of extra allowed origins |
 | `SESSION_SECRET` | JWT signing secret — **required in production** (`openssl rand -base64 48`) |
 | `BCRYPT_COST` | bcrypt cost, 10–15 (default 12) |
 | `WEBAUTHN_RP_ID` | Relying party ID, e.g. `your-app.vercel.app` or `localhost` |
