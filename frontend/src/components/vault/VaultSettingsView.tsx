@@ -1,110 +1,329 @@
 import { useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import {
+  Activity,
+  ArrowLeft,
+  ChevronRight,
+  Download,
+  Loader2,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+} from 'lucide-react';
 import { useToast } from './Toast';
 import { ExportButton } from './ExportButton';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DangerConfirmDialog } from './DangerConfirmDialog';
 import { SecuritySettings } from './SecuritySettings';
 import type { Vault } from './types';
 
-export function VaultSettingsView({ vault, onUpdate, onClose, onDeleteAll, onDestroyVault, onRevokeAccess }: {
+function Section({
+  icon,
+  title,
+  description,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="border border-vault-border bg-vault-surface">
+      <div className="flex items-start gap-3 border-b border-vault-border px-4 py-3.5">
+        <div className="mt-0.5 text-vault-muted">{icon}</div>
+        <div className="min-w-0">
+          <h2 className="text-xs font-semibold text-vault-text">{title}</h2>
+          {description && (
+            <p className="mt-0.5 text-[10px] leading-relaxed text-vault-muted">{description}</p>
+          )}
+        </div>
+      </div>
+      <div className="p-4">{children}</div>
+    </section>
+  );
+}
+
+export function VaultSettingsView({
+  vault,
+  onUpdate,
+  onClose,
+  onOpenLogs,
+  onDeleteAll,
+  onDestroyVault,
+  onRevokeAccess,
+}: {
   vault: Vault;
   onUpdate: (v: Vault) => Promise<void> | void;
   onClose: () => void;
+  onOpenLogs: (category?: 'security' | 'all') => void;
   onDeleteAll: () => Promise<void> | void;
   onDestroyVault: () => Promise<void> | void;
   onRevokeAccess: () => void;
 }) {
   const [name, setName] = useState(vault.name);
-  const [confirmDelete, setConfirmDelete] = useState('');
+  const [description, setDescription] = useState(vault.description ?? '');
+  const [saving, setSaving] = useState(false);
   const [showDanger, setShowDanger] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [confirmDestroy, setConfirmDestroy] = useState(false);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const { showToast } = useToast();
 
+  const detailsChanged =
+    name.trim() !== vault.name || description.trim() !== (vault.description ?? '');
+
+  const saveDetails = async () => {
+    if (!detailsChanged || saving) return;
+    setSaving(true);
+    try {
+      await onUpdate({ ...vault, name: name.trim(), description: description.trim() });
+      showToast('success', 'Vault details saved');
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Could not save vault details');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
-    <div className="flex flex-col h-screen bg-vault-bg">
-      <div className="flex items-center gap-3 px-4 h-14 border-b border-vault-border">
-        <button onClick={onClose} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+    <div className="flex h-screen flex-col bg-vault-bg">
+      <div className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-4">
+        <button
+          onClick={onClose}
+          aria-label="Back to vault"
+          className="flex h-9 w-9 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
+        >
           <ArrowLeft size={20} />
         </button>
-        <span className="text-sm font-medium text-vault-text">Settings</span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-vault-text">Vault settings</p>
+          <p className="truncate text-[10px] text-vault-muted">{vault.name}</p>
+        </div>
       </div>
-      <div className="flex-1 overflow-y-auto px-4 pt-6 pb-8">
-        <div className="max-w-sm mx-auto space-y-5">
-          <div>
-            <label className="text-xs font-medium text-vault-muted mb-1.5 block uppercase tracking-wider">Vault name</label>
-            <input value={name} onChange={e => setName(e.target.value)} className="w-full px-3 py-2.5 bg-vault-surface border border-vault-border text-vault-text text-sm focus:border-vault-muted focus:outline-none transition-colors" />
-          </div>
-          <button onClick={() => { void onUpdate({ ...vault, name }); showToast('success', 'Saved'); onClose(); }} className="w-full py-2.5 bg-vault-accent text-vault-bg text-sm font-medium hover:opacity-90 transition-opacity">
-            Save
-          </button>
 
-          <SecuritySettings
-            vault={vault}
-            onVaultChange={(updated) => { void onUpdate(updated); }}
-          />
+      <div className="flex-1 overflow-y-auto px-4 pb-16 pt-5">
+        <div className="mx-auto max-w-2xl space-y-4">
+          <Section
+            icon={<Save size={15} />}
+            title="Vault details"
+            description="The name and description are only shown to you."
+          >
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-[10px] font-medium uppercase tracking-wider text-vault-muted">
+                  Vault name
+                </label>
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  maxLength={80}
+                  className="w-full border border-vault-border bg-vault-bg px-3 py-2.5 text-sm text-vault-text outline-none transition-colors focus:border-vault-muted"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[10px] font-medium uppercase tracking-wider text-vault-muted">
+                  Description <span className="normal-case text-vault-muted/60">(optional)</span>
+                </label>
+                <textarea
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  maxLength={500}
+                  rows={2}
+                  className="w-full resize-none border border-vault-border bg-vault-bg px-3 py-2.5 text-sm text-vault-text outline-none transition-colors focus:border-vault-muted"
+                />
+              </div>
+              <button
+                onClick={() => void saveDetails()}
+                disabled={!detailsChanged || saving}
+                className="flex w-full items-center justify-center gap-2 bg-vault-accent py-2.5 text-xs font-semibold text-vault-bg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                {saving ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
+          </Section>
 
-          <div className="pt-4 border-t border-vault-border">
-            <label className="text-xs font-medium text-vault-muted mb-1.5 block uppercase tracking-wider">Access management</label>
-            <button onClick={() => setConfirmRevoke(true)} className="w-full py-2.5 border border-vault-border text-vault-text text-xs hover:bg-vault-elevated transition-colors">
+          <Section
+            icon={<ShieldAlert size={15} />}
+            title="Security"
+            description="Biometric unlock, registered devices, and recovery codes."
+          >
+            <SecuritySettings
+              vault={vault}
+              onVaultChange={(updated) => { void onUpdate(updated); }}
+            />
+          </Section>
+
+          <Section
+            icon={<Activity size={15} />}
+            title="Activity & login history"
+            description="Review sign-ins, devices, sharing changes, and destructive actions."
+          >
+            <div className="space-y-2">
+              <button
+                onClick={() => onOpenLogs('security')}
+                className="flex w-full items-center justify-between gap-3 border border-vault-border bg-vault-bg px-3 py-3 text-left transition-colors hover:bg-vault-elevated"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center bg-vault-elevated text-vault-text">
+                    <ShieldCheck size={15} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-vault-text">View login history</p>
+                    <p className="truncate text-[10px] text-vault-muted">
+                      Who signed in, when, from where, and on which device
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight size={16} className="flex-shrink-0 text-vault-muted" />
+              </button>
+
+              <button
+                onClick={() => onOpenLogs('all')}
+                className="flex w-full items-center justify-between gap-3 border border-vault-border bg-vault-bg px-3 py-3 text-left transition-colors hover:bg-vault-elevated"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center bg-vault-elevated text-vault-text">
+                    <Activity size={15} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-vault-text">View all activity</p>
+                    <p className="truncate text-[10px] text-vault-muted">
+                      Sharing, uploads, exports, settings, and deletions
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight size={16} className="flex-shrink-0 text-vault-muted" />
+              </button>
+            </div>
+          </Section>
+
+          <Section
+            icon={<Smartphone size={15} />}
+            title="Access management"
+            description="Control this vault on this device."
+          >
+            <button
+              onClick={() => setConfirmRevoke(true)}
+              className="w-full border border-vault-border py-2.5 text-xs text-vault-text transition-colors hover:bg-vault-elevated"
+            >
               Remove from this device
             </button>
-            <p className="text-[10px] text-vault-muted mt-2">This will remove the vault from your local storage. You will need the Vault ID and password to access it again.</p>
-          </div>
+            <p className="mt-2 text-[10px] leading-relaxed text-vault-muted">
+              The vault stays on the server and can be opened again with its Vault ID and password.
+            </p>
+          </Section>
 
-          <div className="pt-4 border-t border-vault-border">
-            <label className="text-xs font-medium text-vault-muted mb-1.5 block uppercase tracking-wider">Export</label>
+          <Section
+            icon={<Download size={15} />}
+            title="Export"
+            description="Download every item in this vault as a ZIP archive."
+          >
             <ExportButton vault={vault} />
-            <p className="text-[10px] text-vault-muted mt-2">Download all media in this vault as a ZIP file.</p>
-          </div>
+            <p className="mt-2 text-[10px] leading-relaxed text-vault-muted">
+              Exports are recorded in the activity log.
+            </p>
+          </Section>
 
-          <div className="pt-4 border-t border-vault-border">
-            <button onClick={() => setShowDanger(!showDanger)} className="text-xs text-vault-muted hover:text-vault-danger transition-colors">
-              {showDanger ? 'Hide danger zone' : 'Show danger zone'}
+          <section className="border border-vault-danger/25 bg-vault-danger/[0.03]">
+            <button
+              onClick={() => setShowDanger((current) => !current)}
+              className="flex w-full items-center justify-between px-4 py-3.5 text-left"
+            >
+              <div>
+                <h2 className="text-xs font-semibold text-vault-danger">Danger zone</h2>
+                <p className="mt-0.5 text-[10px] text-vault-muted">
+                  Irreversible actions that remove media or the entire vault.
+                </p>
+              </div>
+              <ChevronRight
+                size={16}
+                className={`text-vault-danger transition-transform ${showDanger ? 'rotate-90' : ''}`}
+              />
             </button>
             {showDanger && (
-              <div className="mt-4 space-y-3">
-                <button onClick={() => setConfirmClearAll(true)} className="w-full py-2.5 border border-vault-danger/20 text-vault-danger text-xs hover:bg-vault-danger/5 transition-colors">
-                  Clear all media
-                </button>
-                <div>
-                  <p className="text-xs text-vault-muted mb-1.5">Type DELETE to destroy vault</p>
-                  <input value={confirmDelete} onChange={e => setConfirmDelete(e.target.value)} className="w-full px-3 py-2.5 bg-vault-surface border border-vault-border text-vault-text text-sm focus:outline-none" placeholder="DELETE" />
-                  <button disabled={confirmDelete !== 'DELETE'} onClick={() => setConfirmDestroy(true)} className="w-full mt-2 py-2.5 bg-vault-danger text-white text-xs font-medium disabled:opacity-20 hover:opacity-90 transition-opacity">
-                    Destroy vault
+              <div className="space-y-3 border-t border-vault-danger/20 px-4 py-4">
+                <div className="flex items-start justify-between gap-3 border border-vault-border bg-vault-bg p-3">
+                  <div>
+                    <p className="text-xs font-medium text-vault-text">Clear all media</p>
+                    <p className="mt-0.5 text-[10px] text-vault-muted">
+                      Removes all {vault.media.length} item(s). The vault itself stays.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setConfirmClearAll(true)}
+                    disabled={vault.media.length === 0}
+                    className="flex-shrink-0 border border-vault-danger/30 px-3 py-1.5 text-[10px] font-medium text-vault-danger transition-colors hover:bg-vault-danger/10 disabled:opacity-30"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="flex items-start justify-between gap-3 border border-vault-danger/25 bg-vault-danger/5 p-3">
+                  <div>
+                    <p className="text-xs font-medium text-vault-text">Destroy vault</p>
+                    <p className="mt-0.5 text-[10px] text-vault-muted">
+                      Deletes the vault, every media file, and its share link.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setConfirmDestroy(true)}
+                    className="flex-shrink-0 bg-vault-danger px-3 py-1.5 text-[10px] font-semibold text-white transition-opacity hover:opacity-90"
+                  >
+                    Destroy
                   </button>
                 </div>
               </div>
             )}
-          </div>
+          </section>
         </div>
       </div>
 
       <ConfirmDialog
         open={confirmRevoke}
         onOpenChange={setConfirmRevoke}
-        title="Remove from device?"
-        description="The vault will be removed from your local history, but it will NOT be deleted from the server. You can re-access it anytime with its ID and password."
-        confirmLabel="Remove Access"
-        onConfirm={() => { onRevokeAccess(); }}
+        title="Remove from this device?"
+        description="The vault will be removed from this device's local storage. It will NOT be deleted from the server, and you can open it again with its Vault ID and password."
+        confirmLabel="Remove from device"
+        onConfirm={onRevokeAccess}
       />
 
-      <ConfirmDialog
+      <DangerConfirmDialog
         open={confirmClearAll}
         onOpenChange={setConfirmClearAll}
-        title="Clear all media?"
-        description="All media in this vault will be permanently removed. This cannot be undone."
-        confirmLabel="Clear all"
-        onConfirm={() => { void onDeleteAll(); setConfirmClearAll(false); onClose(); }}
+        title={`Permanently clear all ${vault.media.length} media item(s)?`}
+        description="Every file will be deleted from Cloudinary and removed from this vault. The vault and its settings will remain."
+        consequences={[
+          `${vault.media.length} media file(s) will be deleted permanently`,
+          'Selected-only share links will become empty',
+          'This cannot be undone or restored',
+        ]}
+        phrase="CLEAR ALL"
+        confirmLabel="Clear all media"
+        onConfirm={async () => {
+          await onDeleteAll();
+          setConfirmClearAll(false);
+          showToast('success', 'All media cleared');
+        }}
       />
-      <ConfirmDialog
+
+      <DangerConfirmDialog
         open={confirmDestroy}
         onOpenChange={setConfirmDestroy}
-        title="Destroy this vault?"
-        description="This vault and all its contents will be permanently destroyed. This cannot be undone."
-        confirmLabel="Destroy"
-        onConfirm={() => { setConfirmDestroy(false); void onDestroyVault(); }}
+        title={`Destroy “${vault.name}” forever?`}
+        description="The vault, every media file, configured security settings, and the public share link will be permanently deleted."
+        consequences={[
+          `The vault “${vault.name}” will be removed from the server`,
+          `${vault.media.length} media file(s) will be deleted from Cloudinary`,
+          'The public share link will stop working immediately',
+          'You will not be able to unlock this vault again',
+        ]}
+        phrase="DESTROY VAULT"
+        confirmLabel="Destroy vault forever"
+        onConfirm={async () => {
+          await onDestroyVault();
+          setConfirmDestroy(false);
+        }}
       />
     </div>
   );

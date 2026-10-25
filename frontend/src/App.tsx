@@ -239,9 +239,7 @@ export default function App() {
                     <AccessVaultView onBack={() => navigate('/')} onUnlock={handleOpenVault} onNavigate={(v) => navigate(`/${v}`)} vaults={vaults} />
                   </motion.div>
                 } />
-                <Route path="/vault/:id" element={<VaultRouteWrapper />}>
-                  <Route path="m/:mediaId" element={<div />} />
-                </Route>
+                <Route path="/vault/:id/*" element={<VaultRouteWrapper />} />
 
                 <Route path="/shared/:shareCode" element={
                   <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} className="h-full">

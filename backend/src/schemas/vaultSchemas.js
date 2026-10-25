@@ -74,6 +74,22 @@ export const getMediaQuerySchema = z.object({
   search: z.string().max(200).optional(),
 });
 
+export const activityLogQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(100000).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  category: z
+    .enum(["all", "security", "share", "media", "vault", "settings"])
+    .optional(),
+  status: z.enum(["all", "success", "failed", "warning"]).optional(),
+  search: z.string().max(200).optional(),
+  action: z.string().max(100).optional(),
+});
+
+export const clientActivitySchema = z.object({
+  action: z.enum(["vault_locked", "vault_exported"]),
+  details: z.record(z.string(), z.unknown()).optional(),
+});
+
 export const shareCodeParams = z.object({
   shareCode: z.string().min(1).max(64),
 });

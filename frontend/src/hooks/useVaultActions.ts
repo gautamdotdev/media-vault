@@ -33,6 +33,9 @@ export function useVaultActions(vaultId: string) {
   );
 
   const lock = useCallback(() => {
+    void api.logActivity(vaultId, 'vault_locked').catch(() => {
+      /* offline or expired session — locking must still work */
+    });
     clearSession(vaultId);
     setSessionToken(vaultId, null);
     navigate("/");

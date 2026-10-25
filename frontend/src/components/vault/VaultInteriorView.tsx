@@ -1,19 +1,19 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Upload } from 'lucide-react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Share2, Upload } from 'lucide-react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useToast } from './Toast';
 import { MediaPreview } from './MediaPreview';
-import { ConfirmDialog } from './ConfirmDialog';
+import { DangerConfirmDialog } from './DangerConfirmDialog';
 import { UploadView } from './UploadView';
 import { VaultSettingsView } from './VaultSettingsView';
+import { VaultLogsView } from './VaultLogsView';
 import { ShareDrawer } from './ShareDrawer';
 import { VaultToolbar } from './VaultToolbar';
 import { MediaGrid } from './MediaGrid';
 import { isImageMedia, isVideoMedia } from './mediaType';
 import { SelectionBar } from './SelectionBar';
-import { useVaultExport } from '@/hooks/useVaultExport';
 import { useVaultStore } from '@/stores/useVaultStore';
 import { useVaultActions } from '@/hooks/useVaultActions';
 import type { Vault, FilterOption, SortOption, ViewMode, ShareAction } from './types';
@@ -83,10 +83,9 @@ function VaultInteriorContent({
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [uploadView, setUploadView] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [settingsView, setSettingsView] = useState(false);
   
-  // Share drawer state
-  const [shareDrawerOpen, setShareDrawerOpen] = useState(false);
+  // Share drawer state — the open panel and the media picker are real routes so
+  // a refresh, back button, or deep link always lands in the same place.
   const [shareSelection, setShareSelection] = useState<Set<string>>(new Set());
   const [shareMode, setShareMode] = useState<'full' | 'selected'>('full');
   const [shareSaving, setShareSaving] = useState(false);
@@ -96,10 +95,24 @@ function VaultInteriorContent({
   
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [isDraggingGlobal, setIsDraggingGlobal] = useState(false);
-  const { exporting, exportVault } = useVaultExport(vault);
-  const { mediaId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { showToast } = useToast();
+
+  const vaultBase = `/vault/${vaultId}`;
+  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
+  const mediaId = normalizedPath.startsWith(`${vaultBase}/m/`)
+    ? normalizedPath.slice(`${vaultBase}/m/`.length).split('/')[0]
+    : undefined;
+  const sharePath = `${vaultBase}/share`;
+  const shareSelectPath = `${vaultBase}/share/select`;
+  const settingsPath = `${vaultBase}/settings`;
+  const logsPath = `${vaultBase}/settings/logs`;
+  const shareDrawerOpen = normalizedPath === sharePath;
+  const shareSelectRoute = normalizedPath === shareSelectPath;
+  const settingsView = normalizedPath === settingsPath;
+  const logsView = normalizedPath === logsPath;
+  const logsSecurityOnly = new URLSearchParams(location.search).get('category') === 'security';
 
 
   const filteredMedia = useMemo(() => {
@@ -153,25 +166,34 @@ function VaultInteriorContent({
 
   // Share draft persistence now lives in the Zustand store so it survives
   // navigation, refreshes, and offline transitions without sessionStorage.
-  useEffect(() => {
-    if (!shareDrawerOpen || shareDraftLoaded) return;
+  const shareUIRoute = shareDrawerOpen || shareSelectRoute;
 
-    if (shareDraft) {
-      const savedConfig = vault.shareConfig || { type: 'full', sharedIds: [] };
-      const draftDiffers =
-        shareDraft.mode !== savedConfig.type ||
-        (shareDraft.mode === 'selected' &&
-          shareDraft.sharedIds.some((id) => !savedConfig.sharedIds?.includes(id)));
-      if (draftDiffers) {
-        setShareMode(shareDraft.mode);
-        setShareSelection(new Set(shareDraft.sharedIds));
-      }
+  useEffect(() => {
+    if (!shareUIRoute || shareDraftLoaded) return;
+
+    const savedConfig = vault.shareConfig || { type: 'full', sharedIds: [] };
+    const savedSelection = new Set(savedConfig.sharedIds || []);
+    const restoreDraft =
+      shareDraft?.mode === 'selected' &&
+      (savedConfig.type !== 'selected' ||
+        shareDraft.sharedIds.some((id) => !savedSelection.has(id)));
+
+    // Hydrate the share editor once when a share route opens. Draft state lives
+    // in the persisted store, so this has to run after the active route is known.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    if (restoreDraft && shareDraft) {
+      setShareMode('selected');
+      setShareSelection(new Set(shareDraft.sharedIds));
+    } else {
+      setShareMode(shareSelectRoute ? 'selected' : savedConfig.type || 'full');
+      setShareSelection(savedSelection);
     }
     setShareDraftLoaded(true);
-  }, [shareDrawerOpen, shareDraft, shareDraftLoaded, vault.shareConfig]);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [shareUIRoute, shareSelectRoute, shareDraft, shareDraftLoaded, vault.shareConfig]);
 
   useEffect(() => {
-    if (!shareDrawerOpen) return;
+    if (!shareUIRoute) return;
     if (shareMode === 'selected') {
       setShareDraft(vaultId, {
         mode: shareMode,
@@ -181,27 +203,40 @@ function VaultInteriorContent({
     } else {
       clearShareDraft(vaultId);
     }
-  }, [shareMode, shareSelection, shareDrawerOpen, setShareDraft, clearShareDraft, vaultId]);
+  }, [shareMode, shareSelection, shareUIRoute, setShareDraft, clearShareDraft, vaultId]);
 
   const openShareDrawer = useCallback(() => {
-    // Initialize from current vault shareConfig
     const config = vault.shareConfig || { type: 'full', sharedIds: [] };
     setShareMode(config.type || 'full');
     setShareSelection(new Set(config.sharedIds || []));
-    setShareDrawerOpen(true);
     setShareDraftLoaded(false);
-  }, [vault.shareConfig]);
+    navigate(sharePath);
+  }, [vault.shareConfig, navigate, sharePath]);
 
   const closeShareDrawer = useCallback(() => {
-    setShareDrawerOpen(false);
-    setShareMode('full');
-    setShareSelection(new Set());
     setShareDraftLoaded(false);
-  }, []);
+    setShareAction(null);
+    navigate(vaultBase);
+  }, [navigate, vaultBase]);
+
+  const openSharePicker = useCallback(() => {
+    setShareMode('selected');
+    navigate(shareSelectPath);
+  }, [navigate, shareSelectPath]);
+
+  const cancelSharePicker = useCallback(() => {
+    const config = vault.shareConfig || { type: 'full', sharedIds: [] };
+    setShareSelection(new Set(config.sharedIds || []));
+    setShareMode(config.type || 'selected');
+    setShareDraftLoaded(true);
+    navigate(sharePath);
+  }, [navigate, sharePath, vault.shareConfig]);
 
   const saveShareSelection = useCallback(async () => {
     if (sharePendingRef.current) return;
-    if (shareMode === 'selected' && shareSelection.size === 0) {
+    // The picker route always saves "selected only", even on a cold deep link.
+    const mode = shareSelectRoute ? 'selected' : shareMode;
+    if (mode === 'selected' && shareSelection.size === 0) {
       showToast('error', 'Select at least one item to share');
       return;
     }
@@ -212,8 +247,8 @@ function VaultInteriorContent({
       const payload = {
         shareEnabled: vault.shareEnabled ?? true,
         shareConfig: {
-          type: shareMode,
-          sharedIds: shareMode === 'selected' ? Array.from(shareSelection) : [],
+          type: mode,
+          sharedIds: mode === 'selected' ? Array.from(shareSelection) : [],
         },
       };
       const res = await api.updateShareSettings(vaultId, payload);
@@ -223,11 +258,12 @@ function VaultInteriorContent({
         shareEnabled: res.shareEnabled,
         shareConfig: res.shareConfig,
       });
-      showToast('success', shareMode === 'selected' 
+      showToast('success', mode === 'selected' 
         ? `Shared ${shareSelection.size} item(s)` 
         : 'Sharing full vault');
       clearShareDraft(vaultId);
-      setShareDrawerOpen(false);
+      setShareDraftLoaded(true);
+      navigate(sharePath);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Failed to update share settings');
     } finally {
@@ -235,7 +271,7 @@ function VaultInteriorContent({
       setShareSaving(false);
       setShareAction(null);
     }
-  }, [vaultId, vault, shareMode, shareSelection, onUpdateVault, showToast, clearShareDraft]);
+  }, [vaultId, vault, shareMode, shareSelection, onUpdateVault, showToast, clearShareDraft, navigate, sharePath, shareSelectRoute]);
 
   const toggleShareEnabled = useCallback(async (enabled: boolean) => {
     if (sharePendingRef.current) return;
@@ -347,11 +383,21 @@ function VaultInteriorContent({
     />;
   }
 
+  if (logsView) {
+    return <VaultLogsView
+      vaultId={vaultId}
+      vaultName={vault.name}
+      initialCategory={logsSecurityOnly ? 'security' : 'all'}
+      onBack={() => navigate(settingsPath)}
+    />;
+  }
+
   if (settingsView) {
     return <VaultSettingsView
       vault={vault}
       onUpdate={onUpdateVault}
-      onClose={() => setSettingsView(false)}
+      onClose={() => navigate(vaultBase)}
+      onOpenLogs={(category = 'all') => navigate(category === 'security' ? `${logsPath}?category=security` : logsPath)}
       onDeleteAll={onClearAllMedia}
       onDestroyVault={onDeleteVault}
       onRevokeAccess={onRevokeAccess}
@@ -420,10 +466,7 @@ function VaultInteriorContent({
         onShare={() => { openShareDrawer(); setMenuOpen(false); }}
         theme={theme}
         onToggleTheme={() => { setTheme(theme === 'dark' ? 'light' : 'dark'); setMenuOpen(false); }}
-        onExport={() => { void exportVault(); setMenuOpen(false); }}
-        exporting={exporting}
-        hasMedia={vault.media.length > 0}
-        onOpenSettings={() => { setSettingsView(true); setMenuOpen(false); }}
+        onOpenSettings={() => { navigate(settingsPath); setMenuOpen(false); }}
         filter={filter}
         onFilterChange={setFilter}
         filterTabs={filterTabs}
@@ -434,15 +477,35 @@ function VaultInteriorContent({
       />
 
       <div className="flex-1 overflow-y-auto">
+        {shareSelectRoute && (
+          <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-vault-border bg-vault-surface/95 px-4 py-3 backdrop-blur">
+            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center bg-vault-accent/10 text-vault-accent">
+              <Share2 size={17} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-vault-text">Select media to share</p>
+              <p className="truncate text-[10px] text-vault-muted">
+                Only checked items will be visible through the public link.
+              </p>
+            </div>
+            <button
+              onClick={() => navigate(sharePath)}
+              className="flex items-center gap-1.5 border border-vault-border px-2.5 py-1.5 text-[10px] font-medium text-vault-text transition-colors hover:bg-vault-elevated"
+            >
+              <ArrowLeft size={12} />
+              Share settings
+            </button>
+          </div>
+        )}
         <MediaGrid
           items={filteredMedia}
           viewMode={viewMode}
           sharedIds={sharedIds}
           shareMode={shareMode}
           shareSelection={shareSelection}
-          showShareCheckboxes={shareDrawerOpen && shareMode === 'selected'}
+          showShareCheckboxes={shareSelectRoute}
           onToggleShareItem={toggleShareItem}
-          selectMode={selectMode}
+          selectMode={selectMode && !shareSelectRoute}
           selected={selected}
           onToggleSelectItem={toggleSelectItem}
           onPreview={updatePreviewUrl}
@@ -452,15 +515,15 @@ function VaultInteriorContent({
       </div>
 
       <SelectionBar
-        selectMode={selectMode}
+        selectMode={selectMode && !shareSelectRoute}
         selectedCount={selected.size}
         onStarSelected={() => { selected.forEach(id => { void toggleStar(id); }); setSelected(new Set()); }}
         onRemoveSelected={() => setConfirmBulkDelete(true)}
-        shareMode={shareDrawerOpen ? shareMode : 'full'}
+        shareMode={shareSelectRoute ? 'selected' : 'full'}
         shareSelectionCount={shareSelection.size}
         shareSaving={shareAction === 'save'}
         shareBusy={shareSaving}
-        onCancelShareSelection={() => { setShareMode('full'); setShareSelection(new Set()); }}
+        onCancelShareSelection={cancelSharePicker}
         onSaveShareSelection={() => { void saveShareSelection(); }}
       />
 
@@ -475,15 +538,22 @@ function VaultInteriorContent({
         shareAction={shareAction}
         onToggleShare={toggleShareEnabled}
         onSaveSelection={saveShareSelection}
+        onSelectMedia={openSharePicker}
         publicLink={vault.shareCode ? `${window.location.origin}/shared/${vault.shareCode}` : ''}
       />
 
-      <ConfirmDialog
+      <DangerConfirmDialog
         open={confirmBulkDelete}
         onOpenChange={setConfirmBulkDelete}
-        title={`Remove ${selected.size} item(s)?`}
-        description="This action cannot be undone. The selected media will be permanently removed from this vault."
-        confirmLabel="Remove"
+        title={`Permanently delete ${selected.size} item${selected.size === 1 ? '' : 's'}?`}
+        description="The selected media will be removed from Cloudinary and from this vault. This cannot be undone."
+        consequences={[
+          `${selected.size} media file${selected.size === 1 ? '' : 's'} will be deleted from storage`,
+          'Removal from any selected-only share link',
+          'No backup or restore option is available',
+        ]}
+        phrase="DELETE"
+        confirmLabel="Delete permanently"
         onConfirm={() => { void deleteMedia([...selected]); setConfirmBulkDelete(false); }}
       />
     </div>

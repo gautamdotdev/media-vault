@@ -1,6 +1,13 @@
 import { Vault } from "../models/Vault.js";
 import { BiometricCredential } from "../models/BiometricCredential.js";
+import { ActivityLog } from "../models/ActivityLog.js";
 import { deleteCloudinaryAsset } from "../services/cloudinaryService.js";
+import {
+  escapeRegex,
+  normalizeActivityLog,
+  recordActivity,
+} from "../utils/activityLog.js";
+import { buildRequestContext } from "../utils/requestContext.js";
 import {
   makeVaultId,
   normalizeVault,
@@ -21,6 +28,8 @@ import crypto from "crypto";
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
 const BIOMETRIC_SETUP_MS = 15 * 60 * 1000;
+// Collapse repeat public-link opens from the same IP into one audit entry.
+const SHARE_VIEW_DEDUPE_MS = 10 * 60 * 1000;
 
 function isLocked(vault) {
   const lockedUntil = vault.security?.lockedUntil;
@@ -118,6 +127,19 @@ export const createVault = asyncHandler(async (req, res) => {
 
   const session = await issueSession(vault);
 
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "vault_created",
+    category: "vault",
+    severity: "success",
+    status: "success",
+    summary: "Vault created",
+    details: {
+      biometricRequired: Boolean(biometricRequired),
+      status: vault.status,
+    },
+  });
+
   res.status(201).json({
     success: true,
     vault: normalizeVault(vault),
@@ -145,6 +167,15 @@ export const accessVault = asyncHandler(async (req, res) => {
   }
 
   if (isLocked(vault)) {
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "login_blocked",
+      category: "security",
+      severity: "warning",
+      status: "warning",
+      summary: "Unlock blocked — vault is temporarily locked",
+      details: { retryAt: new Date(vault.security.lockedUntil).toISOString() },
+    });
     res.status(423);
     const retryAt = new Date(vault.security.lockedUntil).toISOString();
     throw new Error(`Too many failed attempts. Try again after ${retryAt}.`);
@@ -153,6 +184,20 @@ export const accessVault = asyncHandler(async (req, res) => {
   const { valid, needsRehash } = await verifyPassword(password, vault.password);
   if (!valid) {
     await registerFailedAttempt(vault);
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "login_failed",
+      category: "security",
+      severity: "critical",
+      status: "failed",
+      summary: "Unlock failed — incorrect password",
+      actor: { type: "unknown", name: "Unknown visitor" },
+      details: {
+        reason: "invalid-password",
+        failedAttempts: vault.security?.failedAttempts ?? 0,
+        lockedUntil: vault.security?.lockedUntil || null,
+      },
+    });
     res.status(401);
     throw new Error("Incorrect Vault ID or password");
   }
@@ -204,6 +249,15 @@ export const accessVault = asyncHandler(async (req, res) => {
       ttl: "5m",
       amr: ["pwd"],
     });
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "login_challenge",
+      category: "security",
+      severity: "info",
+      status: "success",
+      summary: "Password verified — biometric confirmation requested",
+      details: { method: "password + webauthn" },
+    });
     return res.json({
       success: true,
       biometricRequired: true,
@@ -214,6 +268,16 @@ export const accessVault = asyncHandler(async (req, res) => {
   }
 
   const session = await issueSession(vault);
+
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "login_success",
+    category: "security",
+    severity: "success",
+    status: "success",
+    summary: "Vault unlocked with password",
+    details: { method: "password" },
+  });
 
   res.json({
     success: true,
@@ -363,10 +427,25 @@ export const updateVault = asyncHandler(async (req, res) => {
     throw new Error("Vault not found");
   }
 
-  if (name !== undefined) vault.name = String(name).trim();
-  if (description !== undefined) vault.description = String(description).trim();
-  if (password !== undefined) vault.password = await hashPassword(password);
-  if (themeColor !== undefined) vault.themeColor = themeColor;
+  const changedFields = [];
+  if (name !== undefined) {
+    const nextName = String(name).trim();
+    if (nextName !== vault.name) changedFields.push("name");
+    vault.name = nextName;
+  }
+  if (description !== undefined) {
+    const nextDescription = String(description).trim();
+    if (nextDescription !== (vault.description || "")) changedFields.push("description");
+    vault.description = nextDescription;
+  }
+  if (password !== undefined) {
+    changedFields.push("password");
+    vault.password = await hashPassword(password);
+  }
+  if (themeColor !== undefined) {
+    if (themeColor !== vault.themeColor) changedFields.push("themeColor");
+    vault.themeColor = themeColor;
+  }
 
   if (Array.isArray(media)) {
     const newMediaIds = new Set(media.map((m) => m.id));
@@ -389,12 +468,26 @@ export const updateVault = asyncHandler(async (req, res) => {
   }
 
   await vault.save();
+
+  if (changedFields.length > 0) {
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: changedFields.includes("password") ? "password_changed" : "settings_updated",
+      category: changedFields.includes("password") ? "security" : "settings",
+      severity: changedFields.includes("password") ? "warning" : "info",
+      status: "success",
+      summary: changedFields.includes("password")
+        ? "Vault password changed"
+        : "Vault settings updated",
+      details: { fields: changedFields },
+    });
+  }
+
   res.json({
     success: true,
     vault: normalizeVault(vault),
   });
 });
-
 // @desc    Upload media to a vault (direct Cloudinary upload)
 // @route   POST /api/vaults/:vaultId/media
 export const uploadMedia = asyncHandler(async (req, res) => {
@@ -452,6 +545,19 @@ export const uploadMedia = asyncHandler(async (req, res) => {
     res.status(404);
     throw new Error("Vault not found after media update");
   }
+
+  await recordActivity(req, {
+    vaultId: updated.vaultId,
+    action: "media_uploaded",
+    category: "media",
+    severity: "info",
+    status: "success",
+    summary: `${newMedia.length} item${newMedia.length === 1 ? "" : "s"} uploaded`,
+    details: {
+      count: newMedia.length,
+      items: newMedia.slice(0, 10).map((m) => m.name),
+    },
+  });
 
   res.json({
     success: true,
@@ -515,6 +621,21 @@ export const deleteMedia = asyncHandler(async (req, res) => {
 
   await vault.save();
 
+  if (removed.length > 0) {
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "media_deleted",
+      category: "media",
+      severity: "critical",
+      status: "success",
+      summary: `${removed.length} item${removed.length === 1 ? "" : "s"} permanently deleted`,
+      details: {
+        count: removed.length,
+        items: removed.slice(0, 10).map((m) => m.name),
+      },
+    });
+  }
+
   res.json({
     success: true,
     vault: normalizeVault(vault),
@@ -532,6 +653,7 @@ export const clearAllMedia = asyncHandler(async (req, res) => {
   }
 
   // Delete all from Cloudinary
+  const clearedCount = vault.media.length;
   for (const mediaItem of vault.media) {
     if (mediaItem.cloudinaryPublicId) {
       await deleteCloudinaryAsset(mediaItem.cloudinaryPublicId, mediaItem.type);
@@ -546,6 +668,18 @@ export const clearAllMedia = asyncHandler(async (req, res) => {
   }
 
   await vault.save();
+
+  if (clearedCount > 0) {
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "media_cleared",
+      category: "media",
+      severity: "critical",
+      status: "success",
+      summary: "All media permanently cleared from vault",
+      details: { count: clearedCount },
+    });
+  }
 
   res.json({
     success: true,
@@ -564,11 +698,22 @@ export const destroyVault = asyncHandler(async (req, res) => {
   }
 
   // Delete all assets from Cloudinary
+  const destroyedMediaCount = vault.media.length;
   for (const mediaItem of vault.media) {
     if (mediaItem.cloudinaryPublicId) {
       await deleteCloudinaryAsset(mediaItem.cloudinaryPublicId, mediaItem.type);
     }
   }
+
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "vault_destroyed",
+    category: "vault",
+    severity: "critical",
+    status: "success",
+    summary: "Vault permanently destroyed",
+    details: { mediaCount: destroyedMediaCount, name: vault.name },
+  });
 
   await vault.deleteOne();
   res.json({ success: true, message: "Vault destroyed" });
@@ -585,6 +730,12 @@ export const updateShareSettings = asyncHandler(async (req, res) => {
     res.status(404);
     throw new Error("Vault not found");
   }
+
+  const previous = {
+    enabled: Boolean(vault.shareEnabled),
+    type: vault.shareConfig?.type || "full",
+    count: vault.shareConfig?.sharedIds?.length || 0,
+  };
 
   // Generate share code if enabling for the first time and it doesn't exist
   if (shareEnabled && !vault.shareCode) {
@@ -610,6 +761,40 @@ export const updateShareSettings = asyncHandler(async (req, res) => {
   }
 
   await vault.save();
+
+  const nextType = vault.shareConfig?.type || "full";
+  const nextCount = vault.shareConfig?.sharedIds?.length || 0;
+  const action = vault.shareEnabled
+    ? previous.enabled
+      ? "share_updated"
+      : "share_enabled"
+    : "share_disabled";
+  const summary = !vault.shareEnabled
+    ? "Public share link disabled"
+    : previous.enabled
+      ? nextType === "selected"
+        ? `Shared selection updated — ${nextCount} item${nextCount === 1 ? "" : "s"} visible`
+        : "Public share link switched to full vault"
+      : nextType === "selected"
+        ? `Public share link enabled — ${nextCount} item${nextCount === 1 ? "" : "s"} visible`
+        : "Public share link enabled — full vault visible";
+
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action,
+    category: "share",
+    severity: vault.shareEnabled ? "info" : "warning",
+    status: "success",
+    summary,
+    details: {
+      shareType: nextType,
+      sharedCount: nextCount,
+      previousShareType: previous.type,
+      previousSharedCount: previous.count,
+      enabled: Boolean(vault.shareEnabled),
+    },
+  });
+
   res.json({
     success: true,
     shareCode: vault.shareCode,
@@ -627,6 +812,35 @@ export const getSharedVault = asyncHandler(async (req, res) => {
   if (!vault) {
     res.status(404);
     throw new Error("Shared vault not found or link expired");
+  }
+
+  const config = vault.shareConfig || { type: "full", sharedIds: [] };
+  const context = buildRequestContext(req);
+  // The share endpoint is public, so collapse repeat opens from the same network
+  // into one entry. This keeps the audit trail useful without letting an
+  // anonymous visitor flood the collection.
+  const recentView = await ActivityLog.exists({
+    vaultId: vault.vaultId,
+    action: "share_link_viewed",
+    ip: context.ip,
+    createdAt: { $gte: new Date(Date.now() - SHARE_VIEW_DEDUPE_MS) },
+  });
+
+  if (!recentView) {
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "share_link_viewed",
+      category: "share",
+      severity: "info",
+      status: "success",
+      summary: "Public share link opened",
+      actor: { type: "shared-link", name: "Shared link visitor" },
+      details: {
+        shareType: config.type,
+        visibleCount:
+          config.type === "selected" ? config.sharedIds?.length || 0 : vault.media.length,
+      },
+    });
   }
 
   res.json({
@@ -658,4 +872,113 @@ export const batchSyncVaults = asyncHandler(async (req, res) => {
     success: true,
     vaults: vaultMap,
   });
+});
+
+// @desc    Get the vault audit trail
+// @route   GET /api/vaults/:vaultId/logs
+export const getActivityLogs = asyncHandler(async (req, res) => {
+  const query = req.validatedQuery ?? req.query;
+  const page = Number(query.page) || 1;
+  const limit = Math.min(Number(query.limit) || 25, 100);
+  const category = query.category || "all";
+  const status = query.status || "all";
+  const search = typeof query.search === "string" ? query.search.trim() : "";
+  const action = typeof query.action === "string" ? query.action.trim() : "";
+
+  const filter = { vaultId: req.vaultId };
+  if (category !== "all") filter.category = category;
+  if (status !== "all") filter.status = status;
+  if (action) filter.action = action;
+  if (search) {
+    const pattern = new RegExp(escapeRegex(search), "i");
+    filter.$or = [
+      { summary: pattern },
+      { action: pattern },
+      { "actor.name": pattern },
+      { "device.name": pattern },
+      { "device.browser": pattern },
+      { "device.os": pattern },
+      { "location.city": pattern },
+      { "location.country": pattern },
+      { ip: pattern },
+    ];
+  }
+
+  const [logs, total, allTotal, securityTotal, failedTotal, lastLogin, deviceIds] =
+    await Promise.all([
+      ActivityLog.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
+      ActivityLog.countDocuments(filter),
+      ActivityLog.countDocuments({ vaultId: req.vaultId }),
+      ActivityLog.countDocuments({ vaultId: req.vaultId, category: "security" }),
+      ActivityLog.countDocuments({ vaultId: req.vaultId, status: "failed" }),
+      ActivityLog.findOne({ vaultId: req.vaultId, action: "login_success" })
+        .sort({ createdAt: -1 })
+        .select("createdAt"),
+      ActivityLog.distinct("device.deviceId", {
+        vaultId: req.vaultId,
+        "device.deviceId": { $ne: null },
+      }),
+    ]);
+
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+
+  res.json({
+    success: true,
+    logs: logs.map(normalizeActivityLog),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasMore: page < totalPages,
+    },
+    summary: {
+      total: allTotal,
+      security: securityTotal,
+      failed: failedTotal,
+      devices: deviceIds.filter(Boolean).length,
+      lastLoginAt: lastLogin?.createdAt || null,
+    },
+  });
+});
+
+const CLIENT_ACTIVITY = {
+  vault_locked: {
+    category: "security",
+    severity: "info",
+    summary: "Vault locked on this device",
+  },
+  vault_exported: {
+    category: "media",
+    severity: "warning",
+    summary: "Vault media exported as a ZIP archive",
+  },
+};
+
+// @desc    Record a client-side security event (lock/export)
+// @route   POST /api/vaults/:vaultId/logs
+export const recordClientActivity = asyncHandler(async (req, res) => {
+  const { action, details } = req.body;
+  const definition = CLIENT_ACTIVITY[action];
+
+  if (!definition) {
+    res.status(400);
+    throw new Error("Unsupported activity type");
+  }
+
+  await recordActivity(req, {
+    vaultId: req.vaultId,
+    action,
+    category: definition.category,
+    severity: definition.severity,
+    status: "success",
+    summary: definition.summary,
+    actor: { type: "device", name: "This device" },
+    details,
+  });
+
+  res.json({ success: true });
 });

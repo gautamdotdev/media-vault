@@ -1,6 +1,7 @@
 import {
   ArrowLeft, Search, Upload, X, Grid3X3, List,
-  CheckSquare, MoreHorizontal, RefreshCw, Archive,
+  CheckSquare, MoreHorizontal, RefreshCw, Share2, Settings,
+  Sun, Moon,
 } from 'lucide-react';
 import type { FilterOption, ViewMode } from './types';
 
@@ -28,9 +29,6 @@ interface VaultToolbarProps {
   onShare: () => void;
   theme: string;
   onToggleTheme: () => void;
-  onExport: () => void;
-  exporting: boolean;
-  hasMedia: boolean;
   onOpenSettings: () => void;
 
   filter: FilterOption;
@@ -58,9 +56,6 @@ export function VaultToolbar({
   onShare,
   theme,
   onToggleTheme,
-  onExport,
-  exporting,
-  hasMedia,
   onOpenSettings,
   filter,
   onFilterChange,
@@ -73,41 +68,65 @@ export function VaultToolbar({
   return (
     <div className="flex-shrink-0 border-b border-vault-border">
       <div className="flex items-center gap-3 px-4 h-14">
-        <button onClick={onLock} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+        <button onClick={onLock} aria-label="Lock vault" className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
           <ArrowLeft size={20} />
         </button>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-vault-text truncate">{vaultName}</p>
         </div>
         <div className="flex items-center gap-1">
-          <button onClick={onToggleSearch} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+          <button onClick={onToggleSearch} aria-label="Search vault" className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
             <Search size={18} />
           </button>
-          <button onClick={onUpload} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+          <button onClick={onUpload} aria-label="Upload media" className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
             <Upload size={18} />
           </button>
           <button
             onClick={onRefresh}
             disabled={refreshing}
             title="Sync media"
+            aria-label="Sync media"
             className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors disabled:opacity-40"
           >
             <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
           </button>
           <div className="relative">
-            <button onClick={onToggleMenu} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+            <button
+              onClick={onToggleMenu}
+              aria-label="Vault menu"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors"
+            >
               <MoreHorizontal size={18} />
             </button>
             {menuOpen && (
               <>
                 <div className="fixed inset-0 z-40" onClick={onToggleMenu} />
-                <div className="absolute right-0 top-full mt-1 z-50 w-44 bg-vault-surface border border-vault-border shadow-lg">
-                  <button onClick={onShare} className="w-full px-3 py-2.5 text-left text-sm text-vault-text hover:bg-vault-elevated transition-colors">Share access</button>
-                  <button onClick={onToggleTheme} className="w-full px-3 py-2.5 text-left text-sm text-vault-text hover:bg-vault-elevated transition-colors">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
-                  <div className="border-t border-vault-border" />
-                  <button onClick={onExport} disabled={exporting || !hasMedia} className="w-full px-3 py-2.5 text-left text-sm text-vault-text hover:bg-vault-elevated transition-colors flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"><Archive size={14} /> Export media</button>
-                  <div className="border-t border-vault-border" />
-                  <button onClick={onOpenSettings} className="w-full px-3 py-2.5 text-left text-sm text-vault-muted hover:bg-vault-elevated transition-colors">Vault settings</button>
+                <div className="absolute right-0 top-full z-50 mt-1 w-52 overflow-hidden border border-vault-border bg-vault-surface p-1 shadow-xl">
+                  <button
+                    onClick={onShare}
+                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-vault-text transition-colors hover:bg-vault-elevated"
+                  >
+                    <Share2 size={15} className="text-vault-muted" />
+                    Share access
+                  </button>
+                  <button
+                    onClick={onToggleTheme}
+                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-vault-text transition-colors hover:bg-vault-elevated"
+                  >
+                    {theme === 'dark'
+                      ? <Sun size={15} className="text-vault-muted" />
+                      : <Moon size={15} className="text-vault-muted" />}
+                    {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+                  </button>
+                  <button
+                    onClick={onOpenSettings}
+                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-vault-text transition-colors hover:bg-vault-elevated"
+                  >
+                    <Settings size={15} className="text-vault-muted" />
+                    Vault settings
+                  </button>
                 </div>
               </>
             )}
@@ -151,14 +170,16 @@ export function VaultToolbar({
           ))}
         </div>
         <div className="flex items-center gap-1 flex-shrink-0 ml-2">
-          <button onClick={() => onViewModeChange('grid')} className={`w-8 h-8 flex items-center justify-center transition-colors ${viewMode === 'grid' ? 'text-vault-text' : 'text-vault-muted hover:text-vault-text'}`}>
+          <button onClick={() => onViewModeChange('grid')} aria-label="Grid view" aria-pressed={viewMode === 'grid'} className={`w-8 h-8 flex items-center justify-center transition-colors ${viewMode === 'grid' ? 'text-vault-text' : 'text-vault-muted hover:text-vault-text'}`}>
             <Grid3X3 size={16} />
           </button>
-          <button onClick={() => onViewModeChange('list')} className={`w-8 h-8 flex items-center justify-center transition-colors ${viewMode === 'list' ? 'text-vault-text' : 'text-vault-muted hover:text-vault-text'}`}>
+          <button onClick={() => onViewModeChange('list')} aria-label="List view" aria-pressed={viewMode === 'list'} className={`w-8 h-8 flex items-center justify-center transition-colors ${viewMode === 'list' ? 'text-vault-text' : 'text-vault-muted hover:text-vault-text'}`}>
             <List size={16} />
           </button>
           <button
             onClick={onToggleSelectMode}
+            aria-label={selectMode ? 'Exit selection mode' : 'Select items'}
+            aria-pressed={selectMode}
             className={`w-8 h-8 flex items-center justify-center transition-colors ${selectMode ? 'text-vault-accent' : 'text-vault-muted hover:text-vault-text'}`}
             title={selectMode ? 'Exit selection' : 'Select items'}
           >

@@ -123,9 +123,9 @@ export function SecuritySettings({ vault, onVaultChange }: SecuritySettingsProps
   const credentials = status?.credentials ?? [];
 
   return (
-    <div className="pt-4 border-t border-vault-border space-y-4">
+    <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <label className="text-xs font-medium text-vault-muted uppercase tracking-wider">Security</label>
+        <label className="text-[10px] font-medium uppercase tracking-wider text-vault-muted">Protection</label>
         {required && (
           <span className="inline-flex items-center gap-1 text-[10px] text-vault-success">
             <ShieldCheck size={12} /> Biometric on

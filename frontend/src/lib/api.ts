@@ -6,6 +6,7 @@ import type {
   RegistrationResponseJSON,
 } from "@simplewebauthn/browser";
 import { authHeaders } from "./session";
+import { getDeviceHeaders } from "./deviceInfo";
 
 let base = (import.meta.env.VITE_API_BASE_URL ?? "").trim();
 if (import.meta.env.PROD && !base) {
@@ -21,7 +22,11 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   if (!import.meta.env.PROD) {
     console.log(`[api] ${init?.method || "GET"} ${url}`);
   }
-  const response = await fetch(url, init);
+  const headers = new Headers(init?.headers);
+  Object.entries(getDeviceHeaders()).forEach(([key, value]) => {
+    if (value && !headers.has(key)) headers.set(key, value);
+  });
+  const response = await fetch(url, { ...init, headers });
   if (!response.ok) {
     const text = await response.text();
     let message = text || "Request failed";
@@ -35,9 +40,9 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
         message = data.message || message;
       }
     } catch { /* ignore */ }
-    const err = new Error(message);
-    (err as any).status = response.status;
-    (err as any).url = url;
+    const err = new Error(message) as Error & { status?: number; url?: string };
+    err.status = response.status;
+    err.url = url;
     throw err;
   }
   return response.json();
@@ -101,6 +106,69 @@ export interface BiometricSessionResult {
   vault: Vault;
   token: string;
   expiresAt: string;
+}
+
+export type ActivityCategory = "security" | "share" | "media" | "vault" | "settings";
+export type ActivityStatus = "success" | "failed" | "warning";
+export type ActivitySeverity = "info" | "success" | "warning" | "critical";
+
+export interface ActivityLogEntry {
+  id: string;
+  action: string;
+  category: ActivityCategory;
+  severity: ActivitySeverity;
+  status: ActivityStatus;
+  summary: string;
+  actor: {
+    type?: "owner" | "device" | "shared-link" | "system" | "unknown";
+    name?: string;
+    credentialId?: string | null;
+  };
+  ip: string | null;
+  location: {
+    city?: string | null;
+    region?: string | null;
+    country?: string | null;
+    countryCode?: string | null;
+    timezone?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    source?: string;
+  };
+  device: {
+    deviceId?: string | null;
+    name?: string;
+    type?: "desktop" | "mobile" | "tablet" | "unknown";
+    browser?: string;
+    browserVersion?: string | null;
+    os?: string;
+    platform?: string | null;
+    language?: string | null;
+    timezone?: string | null;
+    screen?: string | null;
+    userAgent?: string | null;
+  };
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ActivityLogResponse {
+  success: boolean;
+  logs: ActivityLogEntry[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    hasMore: boolean;
+  };
+  summary: {
+    total: number;
+    security: number;
+    failed: number;
+    devices: number;
+    lastLoginAt: string | null;
+  };
 }
 
 export interface CreateVaultResult {
@@ -209,6 +277,41 @@ export const api = {
     return data;
   },
 
+  async getActivityLogs(
+    vaultId: string,
+    params: {
+      page?: number;
+      limit?: number;
+      category?: ActivityCategory | "all";
+      status?: ActivityStatus | "all";
+      search?: string;
+      action?: string;
+    } = {},
+  ): Promise<ActivityLogResponse> {
+    const query = new URLSearchParams();
+    if (params.page) query.set("page", String(params.page));
+    if (params.limit) query.set("limit", String(params.limit));
+    if (params.category && params.category !== "all") query.set("category", params.category);
+    if (params.status && params.status !== "all") query.set("status", params.status);
+    if (params.search) query.set("search", params.search);
+    if (params.action) query.set("action", params.action);
+    return request<ActivityLogResponse>(`/api/vaults/${vaultId}/logs?${query.toString()}`, {
+      headers: authHeaders(vaultId),
+    });
+  },
+
+  async logActivity(
+    vaultId: string,
+    action: "vault_locked" | "vault_exported",
+    details?: Record<string, unknown>,
+  ): Promise<{ success: boolean }> {
+    return request(`/api/vaults/${vaultId}/logs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+      body: JSON.stringify({ action, details }),
+    });
+  },
+
   async getSharedVaultMedia(
     shareCode: string,
     params: { page?: number; limit?: number; filter?: string; search?: string } = {}
@@ -280,6 +383,9 @@ export const api = {
         xhr.open("POST", apiUrl(`/api/vaults/${vaultId}/media`));
         const token = authHeaders(vaultId).Authorization;
         if (token) xhr.setRequestHeader("Authorization", token);
+        Object.entries(getDeviceHeaders()).forEach(([key, value]) => {
+          if (value) xhr.setRequestHeader(key, value);
+        });
         xhr.send(formData);
       });
 

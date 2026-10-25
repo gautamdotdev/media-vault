@@ -12,6 +12,7 @@ import { createVaultToken } from "../utils/session.js";
 import { env } from "../config/config.js";
 import crypto from "crypto";
 import { normalizeVault } from "../utils/vault.js";
+import { recordActivity } from "../utils/activityLog.js";
 import {
   generateRecoveryCodes,
   hashRecoveryCode,
@@ -176,13 +177,15 @@ export const finishRegistration = asyncHandler(async (req, res) => {
   const { credential, credentialDeviceType, credentialBackedUp } =
     verification.registrationInfo;
 
+  const credentialName = req.body.deviceName || "This device";
+
   await BiometricCredential.create({
     vaultId: vault.vaultId,
     credentialId: credential.id,
     publicKey: Buffer.from(credential.publicKey),
     counter: credential.counter,
     transports: credential.transports || [],
-    deviceName: req.body.deviceName || "This device",
+    deviceName: credentialName,
     deviceType: credentialDeviceType === "multiDevice" ? "multiDevice" : "singleDevice",
     backedUp: Boolean(credentialBackedUp),
   });
@@ -191,6 +194,20 @@ export const finishRegistration = asyncHandler(async (req, res) => {
   vault.pendingExpiresAt = null;
   vault.security.biometricRequired = true;
   await vault.save();
+
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "biometric_registered",
+    category: "security",
+    severity: "warning",
+    status: "success",
+    summary: `Biometric device registered — ${credentialName}`,
+    actor: { type: "device", name: credentialName, credentialId: credential.id },
+    details: {
+      deviceType: credentialDeviceType,
+      backedUp: Boolean(credentialBackedUp),
+    },
+  });
 
   res.status(201).json({
     success: true,
@@ -256,6 +273,16 @@ export const finishAuthentication = asyncHandler(async (req, res) => {
 
   if (!stored) {
     await registerFailedAttempt(vault);
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "login_failed",
+      category: "security",
+      severity: "critical",
+      status: "failed",
+      summary: "Biometric unlock failed — unknown credential",
+      actor: { type: "unknown", name: "Unknown visitor" },
+      details: { method: "webauthn", reason: "unknown-credential" },
+    });
     const error = new Error("Unknown biometric credential");
     error.statusCode = 401;
     throw error;
@@ -278,6 +305,16 @@ export const finishAuthentication = asyncHandler(async (req, res) => {
     });
   } catch (error) {
     await registerFailedAttempt(vault);
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "login_failed",
+      category: "security",
+      severity: "critical",
+      status: "failed",
+      summary: "Biometric unlock failed — assertion rejected",
+      actor: { type: "unknown", name: "Unknown visitor" },
+      details: { method: "webauthn", reason: "verification-error" },
+    });
     const wrapped = new Error(`Biometric verification failed: ${error.message}`);
     wrapped.statusCode = 401;
     throw wrapped;
@@ -285,6 +322,16 @@ export const finishAuthentication = asyncHandler(async (req, res) => {
 
   if (!verification.verified) {
     await registerFailedAttempt(vault);
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "login_failed",
+      category: "security",
+      severity: "critical",
+      status: "failed",
+      summary: "Biometric unlock failed — not verified",
+      actor: { type: "unknown", name: "Unknown visitor" },
+      details: { method: "webauthn", reason: "not-verified" },
+    });
     const error = new Error("Biometric verification failed");
     error.statusCode = 401;
     throw error;
@@ -297,6 +344,17 @@ export const finishAuthentication = asyncHandler(async (req, res) => {
 
   await clearFailedAttempts(vault);
   const session = await issueSession(vault);
+
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "login_success",
+    category: "security",
+    severity: "success",
+    status: "success",
+    summary: "Vault unlocked with biometrics",
+    actor: { type: "device", name: stored.deviceName, credentialId: stored.credentialId },
+    details: { method: "webauthn", deviceType: stored.deviceType },
+  });
 
   res.json({
     success: true,
@@ -324,6 +382,16 @@ export const recoverWithCode = asyncHandler(async (req, res) => {
 
   if (index === -1) {
     await registerFailedAttempt(vault);
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "login_failed",
+      category: "security",
+      severity: "critical",
+      status: "failed",
+      summary: "Recovery code rejected",
+      actor: { type: "unknown", name: "Unknown visitor" },
+      details: { method: "recovery-code", reason: "invalid-code" },
+    });
     const error = new Error("Invalid recovery code");
     error.statusCode = 401;
     throw error;
@@ -339,6 +407,19 @@ export const recoverWithCode = asyncHandler(async (req, res) => {
 
   await clearFailedAttempts(vault);
   const session = await issueSession(vault);
+
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "login_success",
+    category: "security",
+    severity: "warning",
+    status: "success",
+    summary: "Vault unlocked with a recovery code",
+    details: {
+      method: "recovery-code",
+      remainingRecoveryCodes: hashes.length,
+    },
+  });
 
   res.json({
     success: true,
@@ -400,6 +481,19 @@ export const deleteCredential = asyncHandler(async (req, res) => {
     }
   }
 
+  await recordActivity(req, {
+    vaultId: req.vaultId,
+    action: "biometric_device_removed",
+    category: "security",
+    severity: "warning",
+    status: "success",
+    summary: `Biometric device removed — ${credential.deviceName}`,
+    details: {
+      deviceName: credential.deviceName,
+      remainingDevices: remaining,
+    },
+  });
+
   res.json({ success: true, remaining });
 });
 
@@ -412,6 +506,16 @@ export const regenerateRecoveryCodes = asyncHandler(async (req, res) => {
   const codes = generateRecoveryCodes(8);
   vault.security.recoveryCodeHashes = await Promise.all(codes.map(hashRecoveryCode));
   await vault.save();
+
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "recovery_codes_regenerated",
+    category: "security",
+    severity: "warning",
+    status: "success",
+    summary: "Recovery codes regenerated — previous codes revoked",
+    details: { count: codes.length },
+  });
 
   res.json({ success: true, recoveryCodes: codes });
 });
@@ -430,6 +534,16 @@ export const disableBiometric = asyncHandler(async (req, res) => {
   vault.status = "active";
   vault.pendingExpiresAt = null;
   await vault.save();
+
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "biometric_disabled",
+    category: "security",
+    severity: "critical",
+    status: "success",
+    summary: "Biometric unlock disabled — all devices and recovery codes removed",
+    details: { devicesRemoved: true, recoveryCodesRemoved: true },
+  });
 
   res.json({ success: true, vault: normalizeVault(vault) });
 });

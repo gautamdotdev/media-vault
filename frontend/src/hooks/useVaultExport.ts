@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
+import { api } from '@/lib/api';
 import { useToast } from '@/components/vault/Toast';
 import type { Vault } from '@/components/vault/types';
 
@@ -38,6 +39,10 @@ export function useVaultExport(vault: Vault) {
       const content = await zip.generateAsync({ type: 'blob' });
       const filename = `${vault.name.replace(/[^a-z0-9]/gi, '_')}-${Date.now()}.zip`;
       saveAs(content, filename);
+      void api.logActivity(vault.id, 'vault_exported', {
+        count: mediaWithUrls.length,
+        filename,
+      }).catch(() => { /* logging must not affect the export */ });
       showToast('success', 'Export started');
     } catch (error) {
       console.error('Export failed:', error);

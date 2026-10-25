@@ -10,6 +10,8 @@ import {
   getVaultBySession,
   getVaultMedia,
   getVaults,
+  getActivityLogs,
+  recordClientActivity,
   toggleStar,
   updateVault,
   uploadMedia,
@@ -20,7 +22,9 @@ import { accessLimiter } from "../middleware/rateLimiters.js";
 import { validate } from "../middleware/validate.js";
 import {
   accessVaultSchema,
+  activityLogQuerySchema,
   batchSyncSchema,
+  clientActivitySchema,
   createVaultSchema,
   deleteMediaSchema,
   getMediaQuerySchema,
@@ -81,6 +85,18 @@ router.get(
   validate({ params: vaultIdParams, query: getMediaQuerySchema }),
   requireSession,
   getVaultMedia,
+);
+router.get(
+  "/vaults/:vaultId/logs",
+  validate({ params: vaultIdParams, query: activityLogQuerySchema }),
+  requireSession,
+  getActivityLogs,
+);
+router.post(
+  "/vaults/:vaultId/logs",
+  validate({ params: vaultIdParams, body: clientActivitySchema }),
+  requireSession,
+  recordClientActivity,
 );
 router.patch(
   "/vaults/:vaultId/media/:mediaId/star",
