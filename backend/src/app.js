@@ -30,7 +30,7 @@ const exactOrigins = new Set([
 ].filter(Boolean));
 
 const isPreviewOrigin = (origin) => 
-  origin.startsWith("https://media-vault-") && origin.endsWith(".vercel.app");
+  origin.startsWith("https://mediavault-") && origin.endsWith(".vercel.app");
 
 app.use(
   cors({
