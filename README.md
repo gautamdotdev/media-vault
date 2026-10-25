@@ -75,6 +75,19 @@ If the health check returns Vercel's plain-text `FUNCTION_INVOCATION_FAILED`, th
 function is crashing at startup (bad env vars, or a Node runtime older than 20) and
 browsers will report it as a CORS error.
 
+### Do not add a catch-all rewrite
+
+Vercel detects the Express app from `backend/index.js` and routes every request to it
+with the original path intact. Adding
+
+```json
+{ "rewrites": [{ "source": "/(.*)", "destination": "/index.js" }] }
+```
+
+makes each request arrive as `POST /index.js`, so every API route 404s. `backend/vercel.json`
+therefore contains no rewrites. If you see `"path":"/index.js"` or a `PATH_REWRITTEN`
+error, that rewrite has been reintroduced.
+
 ## Local development
 
 ```bash

@@ -143,9 +143,14 @@ app.use("/api/biometric", biometricRoutes);
 
 // 404 handler (Express 5 compatible)
 app.use((req, res) => {
+  const pathWasRewritten = req.originalUrl === "/index.js";
   res.status(404).json({
     success: false,
-    message: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+    message: pathWasRewritten
+      ? "The incoming path was rewritten to /index.js before reaching Express. " +
+        "Remove the catch-all rewrites from vercel.json so request paths are preserved."
+      : `API endpoint not found: ${req.method} ${req.originalUrl}`,
+    ...(pathWasRewritten ? { code: "PATH_REWRITTEN" } : {}),
   });
 });
 
