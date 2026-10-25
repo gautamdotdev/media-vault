@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Copy, Share2, Save, Loader2, X } from 'lucide-react';
-import type { Vault } from './types';
+import type { Vault, ShareAction } from './types';
 
 export function ShareDrawerContent({
   vault,
@@ -10,6 +10,7 @@ export function ShareDrawerContent({
   setShareMode,
   shareSelection,
   shareSaving,
+  shareAction,
   onToggleShare,
   onSaveSelection,
   publicLink,
@@ -20,12 +21,15 @@ export function ShareDrawerContent({
   setShareMode: (mode: 'full' | 'selected') => void;
   shareSelection: Set<string>;
   shareSaving: boolean;
+  shareAction: ShareAction;
   onToggleShare: (enabled: boolean) => Promise<void>;
   onSaveSelection: () => Promise<void>;
   publicLink: string;
 }) {
   const [copiedId, setCopiedId] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const toggling = shareAction === 'enable' || shareAction === 'disable';
+  const savingSelection = shareAction === 'save';
 
   return (
     <div className="flex-1 overflow-y-auto px-4 pt-6 pb-8">
@@ -62,17 +66,36 @@ export function ShareDrawerContent({
           <div className="flex items-center justify-between">
             <h3 className="text-[10px] font-bold text-vault-muted uppercase tracking-[0.2em]">Public Share Link</h3>
             <button
+              type="button"
               disabled={shareSaving}
+              aria-busy={toggling}
+              aria-live="polite"
               onClick={() => onToggleShare(!shareEnabled)}
-              className={`text-[10px] px-3 py-1 font-bold uppercase transition-colors ${shareEnabled ? 'text-vault-success bg-vault-success/10 border border-vault-success/20' : 'text-vault-muted border border-vault-border'
-                }`}
+              className={`inline-flex items-center justify-center gap-1.5 min-w-24 text-[10px] px-3 py-1 font-bold uppercase transition-colors ${
+                toggling ? 'cursor-wait opacity-80' : ''
+              } ${shareSaving ? 'disabled:cursor-not-allowed disabled:opacity-60' : ''} ${shareEnabled
+                ? 'text-vault-success bg-vault-success/10 border border-vault-success/20'
+                : 'text-vault-muted border border-vault-border'
+              }`}
             >
-              {shareEnabled ? 'Enabled' : 'Disabled'}
+              {toggling ? (
+                <>
+                  <Loader2 size={11} className="animate-spin" aria-hidden />
+                  {shareAction === 'enable' ? 'Enabling' : 'Disabling'}
+                </>
+              ) : (
+                shareEnabled ? 'Enabled' : 'Disabled'
+              )}
             </button>
           </div>
 
           {shareEnabled ? (
-            <div className="space-y-6 animate-in fade-in slide-in-from-top-2 duration-300">
+            <div
+              aria-busy={toggling}
+              className={`space-y-6 animate-in fade-in slide-in-from-top-2 duration-300 ${
+                toggling ? 'opacity-60 pointer-events-none' : ''
+              }`}
+            >
               <div className="p-4 bg-vault-elevated/50 border border-vault-border space-y-4">
                 <div>
                   <label className="text-[10px] text-vault-muted mb-1 block uppercase">Shareable Link (Read-Only)</label>
@@ -85,6 +108,7 @@ export function ShareDrawerContent({
                     <button
                       onClick={() => { navigator.clipboard.writeText(publicLink); setCopiedLink(true); setTimeout(() => setCopiedLink(false), 2000); }}
                       className="p-2 text-vault-muted hover:text-vault-text transition-colors"
+                      aria-label="Copy share link"
                     >
                       {copiedLink ? <Check size={14} className="text-vault-success" /> : <Copy size={14} />}
                     </button>
@@ -96,15 +120,17 @@ export function ShareDrawerContent({
                     <label className="text-[10px] text-vault-muted mb-2 block uppercase">What to share?</label>
                     <div className="flex gap-2">
                       <button
+                        disabled={shareSaving}
                         onClick={() => setShareMode('full')}
-                        className={`flex-1 py-2 text-[10px] font-bold uppercase border transition-colors ${shareMode === 'full' ? 'bg-vault-text text-vault-bg border-vault-text' : 'border-vault-border text-vault-muted hover:border-vault-muted'
+                        className={`flex-1 py-2 text-[10px] font-bold uppercase border transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${shareMode === 'full' ? 'bg-vault-text text-vault-bg border-vault-text' : 'border-vault-border text-vault-muted hover:border-vault-muted'
                           }`}
                       >
                         Full Vault
                       </button>
                       <button
+                        disabled={shareSaving}
                         onClick={() => setShareMode('selected')}
-                        className={`flex-1 py-2 text-[10px] font-bold uppercase border transition-colors ${shareMode === 'selected' ? 'bg-vault-text text-vault-bg border-vault-text' : 'border-vault-border text-vault-muted hover:border-vault-muted'
+                        className={`flex-1 py-2 text-[10px] font-bold uppercase border transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${shareMode === 'selected' ? 'bg-vault-text text-vault-bg border-vault-text' : 'border-vault-border text-vault-muted hover:border-vault-muted'
                           }`}
                       >
                         Selected Only
@@ -123,10 +149,11 @@ export function ShareDrawerContent({
                       <button
                         onClick={onSaveSelection}
                         disabled={shareSaving || shareSelection.size === 0}
-                        className="w-full py-2 bg-vault-accent text-vault-bg text-[10px] font-bold uppercase disabled:opacity-40 hover:opacity-90 transition-opacity flex items-center justify-center gap-1"
+                        aria-busy={savingSelection}
+                        className="w-full py-2 bg-vault-accent text-vault-bg text-[10px] font-bold uppercase disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity flex items-center justify-center gap-1"
                       >
-                        {shareSaving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-                        Save Selection ({shareSelection.size})
+                        {savingSelection ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Save size={12} />}
+                        {savingSelection ? 'Saving…' : `Save Selection (${shareSelection.size})`}
                       </button>
                     </div>
                   )}
@@ -138,8 +165,17 @@ export function ShareDrawerContent({
             </div>
           ) : (
             <div className="p-8 border border-dashed border-vault-border flex flex-col items-center justify-center gap-3 opacity-50">
-              <Share2 size={24} className="text-vault-muted" />
-              <p className="text-[10px] text-vault-muted uppercase tracking-widest text-center">Sharing is currently turned off</p>
+              {shareAction === 'enable' ? (
+                <>
+                  <Loader2 size={24} className="animate-spin text-vault-muted" aria-hidden />
+                  <p className="text-[10px] text-vault-muted uppercase tracking-widest text-center">Enabling sharing…</p>
+                </>
+              ) : (
+                <>
+                  <Share2 size={24} className="text-vault-muted" />
+                  <p className="text-[10px] text-vault-muted uppercase tracking-widest text-center">Sharing is currently turned off</p>
+                </>
+              )}
             </div>
           )}
         </section>
@@ -158,6 +194,7 @@ interface ShareDrawerProps {
   setShareMode: (mode: 'full' | 'selected') => void;
   shareSelection: Set<string>;
   shareSaving: boolean;
+  shareAction: ShareAction;
   onToggleShare: (enabled: boolean) => Promise<void>;
   onSaveSelection: () => Promise<void>;
   publicLink: string;
@@ -172,6 +209,7 @@ export function ShareDrawer({
   setShareMode,
   shareSelection,
   shareSaving,
+  shareAction,
   onToggleShare,
   onSaveSelection,
   publicLink,
@@ -207,6 +245,7 @@ export function ShareDrawer({
               setShareMode={setShareMode}
               shareSelection={shareSelection}
               shareSaving={shareSaving}
+              shareAction={shareAction}
               onToggleShare={onToggleShare}
               onSaveSelection={onSaveSelection}
               publicLink={publicLink}

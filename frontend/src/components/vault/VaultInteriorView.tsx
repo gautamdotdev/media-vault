@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Upload } from 'lucide-react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -16,7 +16,7 @@ import { SelectionBar } from './SelectionBar';
 import { useVaultExport } from '@/hooks/useVaultExport';
 import { useVaultStore } from '@/stores/useVaultStore';
 import { useVaultActions } from '@/hooks/useVaultActions';
-import type { Vault, FilterOption, SortOption, ViewMode } from './types';
+import type { Vault, FilterOption, SortOption, ViewMode, ShareAction } from './types';
 
 
 
@@ -90,6 +90,8 @@ function VaultInteriorContent({
   const [shareSelection, setShareSelection] = useState<Set<string>>(new Set());
   const [shareMode, setShareMode] = useState<'full' | 'selected'>('full');
   const [shareSaving, setShareSaving] = useState(false);
+  const [shareAction, setShareAction] = useState<ShareAction>(null);
+  const sharePendingRef = useRef(false);
   const [shareDraftLoaded, setShareDraftLoaded] = useState(false);
   
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
@@ -198,14 +200,17 @@ function VaultInteriorContent({
   }, []);
 
   const saveShareSelection = useCallback(async () => {
+    if (sharePendingRef.current) return;
     if (shareMode === 'selected' && shareSelection.size === 0) {
       showToast('error', 'Select at least one item to share');
       return;
     }
+    sharePendingRef.current = true;
     setShareSaving(true);
+    setShareAction('save');
     try {
       const payload = {
-        shareEnabled: vault.shareEnabled || true,
+        shareEnabled: vault.shareEnabled ?? true,
         shareConfig: {
           type: shareMode,
           sharedIds: shareMode === 'selected' ? Array.from(shareSelection) : [],
@@ -226,12 +231,17 @@ function VaultInteriorContent({
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Failed to update share settings');
     } finally {
+      sharePendingRef.current = false;
       setShareSaving(false);
+      setShareAction(null);
     }
   }, [vaultId, vault, shareMode, shareSelection, onUpdateVault, showToast, clearShareDraft]);
 
   const toggleShareEnabled = useCallback(async (enabled: boolean) => {
+    if (sharePendingRef.current) return;
+    sharePendingRef.current = true;
     setShareSaving(true);
+    setShareAction(enabled ? 'enable' : 'disable');
     try {
       const payload = {
         shareEnabled: enabled,
@@ -251,7 +261,9 @@ function VaultInteriorContent({
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Failed to update share settings');
     } finally {
+      sharePendingRef.current = false;
       setShareSaving(false);
+      setShareAction(null);
     }
   }, [vaultId, vault, shareMode, shareSelection, onUpdateVault, showToast]);
 
@@ -446,7 +458,8 @@ function VaultInteriorContent({
         onRemoveSelected={() => setConfirmBulkDelete(true)}
         shareMode={shareDrawerOpen ? shareMode : 'full'}
         shareSelectionCount={shareSelection.size}
-        shareSaving={shareSaving}
+        shareSaving={shareAction === 'save'}
+        shareBusy={shareSaving}
         onCancelShareSelection={() => { setShareMode('full'); setShareSelection(new Set()); }}
         onSaveShareSelection={() => { void saveShareSelection(); }}
       />
@@ -459,6 +472,7 @@ function VaultInteriorContent({
         setShareMode={setShareMode}
         shareSelection={shareSelection}
         shareSaving={shareSaving}
+        shareAction={shareAction}
         onToggleShare={toggleShareEnabled}
         onSaveSelection={saveShareSelection}
         publicLink={vault.shareCode ? `${window.location.origin}/shared/${vault.shareCode}` : ''}

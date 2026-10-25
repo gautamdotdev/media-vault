@@ -10,6 +10,8 @@ interface SelectionBarProps {
   shareMode: 'full' | 'selected';
   shareSelectionCount: number;
   shareSaving: boolean;
+  /** Any share mutation in flight (toggle or save) — disables the save button. */
+  shareBusy?: boolean;
   onCancelShareSelection: () => void;
   onSaveShareSelection: () => void;
 }
@@ -22,6 +24,7 @@ export function SelectionBar({
   shareMode,
   shareSelectionCount,
   shareSaving,
+  shareBusy = shareSaving,
   onCancelShareSelection,
   onSaveShareSelection,
 }: SelectionBarProps) {
@@ -63,7 +66,7 @@ export function SelectionBar({
               </button>
               <button
                 onClick={onSaveShareSelection}
-                disabled={shareSaving || shareSelectionCount === 0}
+                disabled={shareBusy || shareSelectionCount === 0}
                 className="px-3 py-1.5 bg-vault-accent text-vault-bg text-xs font-medium hover:opacity-90 disabled:opacity-40 transition-opacity flex items-center gap-1"
               >
                 {shareSaving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}

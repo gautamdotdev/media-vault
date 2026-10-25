@@ -39,3 +39,6 @@ export type VaultMap = Record<string, Vault>;
 export type SortOption = 'newest' | 'oldest' | 'name' | 'size';
 export type FilterOption = 'all' | 'images' | 'videos' | 'starred' | 'recent';
 export type ViewMode = 'grid' | 'list';
+
+/** Which share mutation is in flight, so each control can show its own spinner. */
+export type ShareAction = 'enable' | 'disable' | 'save' | null;
