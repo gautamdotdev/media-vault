@@ -47,6 +47,34 @@ Frontend (`frontend/.env`):
 | --- | --- |
 | `VITE_API_BASE_URL` | Backend origin, e.g. `https://media-vault-api.vercel.app` |
 
+## Deployment (Vercel backend)
+
+Set these in **Vercel → Backend project → Settings → Environment Variables**, scoped to
+the **Production** environment, then redeploy:
+
+`MONGO_URI`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`,
+`SESSION_SECRET` (`openssl rand -base64 48`), `NODE_ENV=production`,
+`FRONTEND_URL=https://mediavault-cyan.vercel.app`, and optionally extra origins in
+`FRONTEND_URLS` (comma separated). For biometric unlock, `WEBAUTHN_RP_ID` must be the
+frontend host, `mediavault-cyan.vercel.app`.
+
+A missing variable must never be a silent failure: the API answers with
+`{"code":"CONFIG_ERROR","problems":["..."]}` (with valid CORS headers) instead of
+crashing the serverless function. Verify a deployment with:
+
+```bash
+curl -s https://<backend>.vercel.app/api/health
+# {"success":true,...,"configOk":true}
+
+curl -si -X OPTIONS https://<backend>.vercel.app/api/vaults/access \
+  -H 'Origin: https://mediavault-cyan.vercel.app' \
+  -H 'Access-Control-Request-Method: POST' | grep -i access-control
+```
+
+If the health check returns Vercel's plain-text `FUNCTION_INVOCATION_FAILED`, the
+function is crashing at startup (bad env vars, or a Node runtime older than 20) and
+browsers will report it as a CORS error.
+
 ## Local development
 
 ```bash

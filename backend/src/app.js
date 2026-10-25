@@ -15,6 +15,7 @@ import { uploadRoutes } from "./routes/uploadRoutes.js";
 import { dbMiddleware } from "./middleware/dbMiddleware.js";
 import { errorMiddleware } from "./middleware/errorMiddleware.js";
 import { generalLimiter } from "./middleware/rateLimiters.js";
+import { getConfigProblems, isConfigValid } from "./config/config.js";
 import mongoose from "mongoose";
 
 const app = express();
@@ -91,6 +92,22 @@ app.use(
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
+// Fail loudly but *inside* the app. Throwing during module evaluation makes
+// Vercel answer with a header-less 500 page, which browsers surface as a CORS
+// error. Returning a normal JSON response keeps CORS intact and tells you
+// exactly which env var is missing.
+app.use((req, res, next) => {
+  if (isConfigValid) return next();
+  res.status(500).json({
+    success: false,
+    message: "Backend is misconfigured. Check the server environment variables.",
+    code: "CONFIG_ERROR",
+    problems: getConfigProblems(),
+    method: req.method,
+    path: req.originalUrl,
+  });
+});
+
 // Health check (public, no DB required)
 app.get(["/health", "/api/health"], (_req, res) => {
   const dbStatus = mongoose.connection.readyState === 1;
@@ -100,6 +117,7 @@ app.get(["/health", "/api/health"], (_req, res) => {
       ? "Media Vault backend is healthy"
       : "Backend is up, but DB is disconnected",
     dbStatus: dbStatus ? "connected" : "disconnected",
+    configOk: isConfigValid,
     timestamp: new Date().toISOString(),
   });
 });

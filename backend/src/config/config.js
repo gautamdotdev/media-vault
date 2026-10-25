@@ -2,6 +2,16 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
+// Configuration problems are collected instead of thrown at import time.
+//
+// On Vercel an exception during module evaluation kills the whole function, so
+// every request (even OPTIONS preflights) is answered by Vercel's plain-text
+// "FUNCTION_INVOCATION_FAILED" page. That page has no CORS headers, which the
+// browser reports as a confusing CORS error. By recording the problems and
+// surfacing them from a middleware we keep CORS working and return a readable,
+// JSON error that says exactly which variable is missing.
+const configProblems = [];
+
 const requiredKeys = [
   "MONGO_URI",
   "CLOUDINARY_CLOUD_NAME",
@@ -11,9 +21,9 @@ const requiredKeys = [
 
 const missing = requiredKeys.filter((key) => !process.env[key]);
 if (missing.length > 0) {
-  throw new Error(
+  configProblems.push(
     `Missing required environment variable(s): ${missing.join(", ")}. ` +
-      `Set them in Vercel Project Settings > Environment Variables.`,
+      `Set them in Vercel Project Settings > Environment Variables (Production enabled).`,
   );
 }
 
@@ -23,15 +33,20 @@ const sessionSecret =
   (isProduction ? null : "dev-only-insecure-session-secret-change-me");
 
 if (!sessionSecret) {
-  throw new Error(
+  configProblems.push(
     "Missing required environment variable: SESSION_SECRET. " +
       "Generate one with `openssl rand -base64 48` and set it in your deployment.",
   );
 }
 
-const bcryptCost = Number(process.env.BCRYPT_COST || 12);
-if (!Number.isInteger(bcryptCost) || bcryptCost < 10 || bcryptCost > 15) {
-  throw new Error("BCRYPT_COST must be an integer between 10 and 15");
+const configuredBcryptCost = Number(process.env.BCRYPT_COST || 12);
+const bcryptCostIsValid =
+  Number.isInteger(configuredBcryptCost) &&
+  configuredBcryptCost >= 10 &&
+  configuredBcryptCost <= 15;
+
+if (!bcryptCostIsValid) {
+  configProblems.push("BCRYPT_COST must be an integer between 10 and 15");
 }
 
 export const env = {
@@ -44,7 +59,19 @@ export const env = {
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET,
   frontendUrl: process.env.FRONTEND_URL || "http://localhost:5173",
   sessionSecret,
-  bcryptCost,
+  bcryptCost: bcryptCostIsValid ? configuredBcryptCost : 12,
   webauthnRpId: process.env.WEBAUTHN_RP_ID || "localhost",
   webauthnRpName: process.env.WEBAUTHN_RP_NAME || "Media Vault",
 };
+
+export const isConfigValid = configProblems.length === 0;
+
+// Names/instructions only — never the values themselves.
+export const getConfigProblems = () => [...configProblems];
+
+if (!isConfigValid) {
+  console.error(
+    `\x1b[31m[Config]\x1b[0m Backend is misconfigured and will reject API requests:\n` +
+      configProblems.map((problem) => `  - ${problem}`).join("\n"),
+  );
+}
