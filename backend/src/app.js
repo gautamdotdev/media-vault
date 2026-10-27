@@ -12,6 +12,10 @@ import {
 } from "./schemas/vaultSchemas.js";
 import { biometricRoutes } from "./routes/biometricRoutes.js";
 import { uploadRoutes } from "./routes/uploadRoutes.js";
+import { uploadJobRoutes } from "./routes/uploadJobRoutes.js";
+import { archiveRoutes } from "./routes/archiveRoutes.js";
+import { adminRoutes } from "./routes/adminRoutes.js";
+import { internalRoutes } from "./routes/internalRoutes.js";
 import { dbMiddleware } from "./middleware/dbMiddleware.js";
 import { errorMiddleware } from "./middleware/errorMiddleware.js";
 import { generalLimiter } from "./middleware/rateLimiters.js";
@@ -89,7 +93,10 @@ app.use(
       "X-Client-Language",
       "X-Client-Timezone",
       "X-Client-Screen",
+      "X-Admin-Token",
+      "X-Admin-Reauth",
     ],
+    exposedHeaders: ["X-Admin-Token"],
     credentials: true,
     maxAge: 86400,
     optionsSuccessStatus: 204,
@@ -146,6 +153,21 @@ app.use("/api/public", publicRouter);
 // Other API routes
 app.use("/api", vaultRoutes);
 app.use("/api/uploads", uploadRoutes);
+app.use("/api/uploads/jobs", uploadJobRoutes);
+app.use("/api/archive", archiveRoutes);
+
+// Admin responses must never be cached by browsers, proxies, or service workers.
+app.use("/api/admin", (_req, res, next) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.set("Pragma", "no-cache");
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  next();
+});
+app.use("/api/admin", adminRoutes);
+
+// Cron/manual maintenance. Guarded by CRON_SECRET and never exposed in the UI.
+app.use("/api/internal", internalRoutes);
+
 app.use("/api/biometric", biometricRoutes);
 
 // 404 handler (Express 5 compatible)
