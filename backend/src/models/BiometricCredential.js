@@ -17,6 +17,7 @@ const biometricCredentialSchema = new mongoose.Schema(
     },
     backedUp: { type: Boolean, default: false },
     lastUsedAt: { type: Date, default: null },
+    disabledAt: { type: Date, default: null },
   },
   { timestamps: true, bufferCommands: false },
 );

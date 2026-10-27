@@ -1,7 +1,9 @@
 import { Vault } from "../models/Vault.js";
 import { BiometricCredential } from "../models/BiometricCredential.js";
+import { UploadJob } from "../models/UploadJob.js";
 import { ActivityLog } from "../models/ActivityLog.js";
-import { deleteCloudinaryAsset } from "../services/cloudinaryService.js";
+import { archiveMedia } from "../services/archiveService.js";
+import { adjustAccountCounters } from "../services/storageAccountService.js";
 import {
   escapeRegex,
   normalizeActivityLog,
@@ -14,7 +16,11 @@ import {
   toVaultMap,
   makeShareCode,
   normalizeSharedVault,
+  findActiveVault,
+  activeVaultExists,
+  mediaToClient,
 } from "../utils/vault.js";
+import { parseSizeToBytes } from "../utils/id.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { createVaultToken } from "../utils/session.js";
 import {
@@ -78,7 +84,7 @@ export const getVaults = asyncHandler(async (req, res) => {
     return res.json({ success: true, vaults: {} });
   }
 
-  const vaults = await Vault.find({ vaultId: req.vaultId });
+  const vaults = await Vault.find({ vaultId: req.vaultId, destroyedAt: null });
   res.json({
     success: true,
     vaults: toVaultMap(vaults.map(normalizeVault)),
@@ -160,7 +166,7 @@ export const accessVault = asyncHandler(async (req, res) => {
     throw new Error("Vault ID and password are required");
   }
 
-  const vault = await Vault.findOne({ vaultId });
+  const vault = await findActiveVault(vaultId);
   if (!vault) {
     res.status(401);
     throw new Error("Incorrect Vault ID or password");
@@ -291,7 +297,7 @@ export const accessVault = asyncHandler(async (req, res) => {
 // @desc    Get the current vault for a valid session token
 // @route   GET /api/vaults/:vaultId
 export const getVaultBySession = asyncHandler(async (req, res) => {
-  const vault = await Vault.findOne({ vaultId: req.vaultId });
+  const vault = await findActiveVault(req.vaultId);
   if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
@@ -310,7 +316,7 @@ export const getVaultMedia = asyncHandler(async (req, res) => {
   const sort = query.sort || 'newest';
   const search = query.search || '';
 
-  const vault = await Vault.findOne({ vaultId });
+  const vault = await findActiveVault(vaultId);
   if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
@@ -352,7 +358,7 @@ export const getVaultMedia = asyncHandler(async (req, res) => {
 
   res.json({
     success: true,
-    media: paginatedMedia,
+    media: paginatedMedia.map(mediaToClient),
     pagination: {
       page,
       limit,
@@ -373,7 +379,7 @@ export const getSharedVaultMedia = asyncHandler(async (req, res) => {
   const filter = query.filter || 'all';
   const search = query.search || '';
 
-  const vault = await Vault.findOne({ shareCode, shareEnabled: true });
+  const vault = await Vault.findOne({ shareCode, shareEnabled: true, destroyedAt: null });
 
   if (!vault) {
     res.status(404);
@@ -404,7 +410,11 @@ export const getSharedVaultMedia = asyncHandler(async (req, res) => {
 
   res.json({
     success: true,
-    media: paginatedMedia,
+    media: paginatedMedia.map((item) => {
+      const media = mediaToClient(item);
+      delete media.sizeBytes;
+      return media;
+    }),
     pagination: {
       page,
       limit,
@@ -421,7 +431,7 @@ export const updateVault = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
   const { name, description, password, themeColor, media } = req.body;
 
-  const vault = await Vault.findOne({ vaultId });
+  const vault = await findActiveVault(vaultId);
   if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
@@ -449,17 +459,30 @@ export const updateVault = asyncHandler(async (req, res) => {
 
   if (Array.isArray(media)) {
     const newMediaIds = new Set(media.map((m) => m.id));
-    vault.media = media.map((m) => ({
-      _id: m.id,
-      type: m.type,
-      name: m.name,
-      size: m.size,
-      date: m.date,
-      starred: m.starred,
-      url: m.url,
-      duration: m.duration,
-      cloudinaryPublicId: m.cloudinaryPublicId,
-    }));
+    const existingById = new Map(vault.media.map((item) => [item._id.toString(), item]));
+    vault.media = media.map((m) => {
+      const existing = m.id ? existingById.get(String(m.id)) : null;
+      return {
+        _id: m.id,
+        type: m.type,
+        name: m.name,
+        size: m.size,
+        sizeBytes:
+          existing?.sizeBytes ?? parseSizeToBytes(m.size) ?? null,
+        date: m.date,
+        starred: m.starred,
+        url: m.url,
+        duration: m.duration,
+        cloudinaryPublicId: m.cloudinaryPublicId,
+        storageAccountKey: existing?.storageAccountKey || "default",
+        resourceType: existing?.resourceType || m.type,
+        format: existing?.format || null,
+        width: existing?.width ?? null,
+        height: existing?.height ?? null,
+        uploadJobId: existing?.uploadJobId || null,
+        migratedFrom: existing?.migratedFrom || null,
+      };
+    });
 
     // Prune sharedIds if in 'selected' mode
     if (vault.shareConfig?.type === 'selected' && Array.isArray(vault.shareConfig.sharedIds)) {
@@ -494,7 +517,7 @@ export const uploadMedia = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
   const { media } = req.body;
 
-  const vault = await Vault.findOne({ vaultId });
+  const vault = await findActiveVault(vaultId);
   if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
@@ -505,21 +528,46 @@ export const uploadMedia = asyncHandler(async (req, res) => {
     throw new Error("No media data provided");
   }
 
+  // Resolve the storage account bound to each uploaded public id. Jobs created
+  // by the v2 pipeline record it; stale clients fall back to `default`.
+  const publicIds = media
+    .map((m) => m.cloudinaryPublicId || m.public_id)
+    .filter(Boolean);
+  const jobMap = new Map();
+  if (publicIds.length) {
+    const jobs = await UploadJob.find({ publicId: { $in: publicIds } })
+      .select("publicId storageAccountKey uploadJobId")
+      .lean();
+    jobs.forEach((job) => jobMap.set(job.publicId, job));
+  }
+
   // Build clean subdocuments for Mongoose.
   // ⚠️  Do NOT set _id manually — Mongoose mediaSchema uses ObjectId for _id.
   //     Passing a UUID string causes a CastError. Let Mongoose auto-generate it.
-  const validMedia = media.map((m) => ({
-    type: m.type,
-    name: m.name,
-    size: m.size,
-    date: m.date || new Date().toISOString(),
-    starred: false,
-    url: m.url,
-    // frontend sends cloudinaryPublicId (not public_id) after Cloudinary direct upload
-    cloudinaryPublicId: m.cloudinaryPublicId || m.public_id || null,
-    // Only set duration if it has a real value; undefined would coerce oddly on String type
-    ...(m.duration != null ? { duration: String(m.duration) } : {}),
-  }));
+  const validMedia = media.map((m) => {
+    const publicId = m.cloudinaryPublicId || m.public_id || null;
+    const job = publicId ? jobMap.get(publicId) : null;
+    const sizeBytes = Number(m.sizeBytes) || parseSizeToBytes(m.size) || null;
+    return {
+      type: m.type,
+      name: m.name,
+      size: m.size,
+      sizeBytes,
+      date: m.date || new Date().toISOString(),
+      starred: false,
+      url: m.url,
+      // frontend sends cloudinaryPublicId (not public_id) after Cloudinary direct upload
+      cloudinaryPublicId: publicId,
+      storageAccountKey: job?.storageAccountKey || "default",
+      resourceType: m.resourceType || m.type,
+      format: m.format || null,
+      width: m.width ?? null,
+      height: m.height ?? null,
+      uploadJobId: job?.uploadJobId || null,
+      // Only set duration if it has a real value; undefined would coerce oddly on String type
+      ...(m.duration != null ? { duration: String(m.duration) } : {}),
+    };
+  });
 
   // Idempotent metadata save: retries (and duplicate chunk completions) must not
   // append the same Cloudinary asset twice.
@@ -546,6 +594,20 @@ export const uploadMedia = asyncHandler(async (req, res) => {
     throw new Error("Vault not found after media update");
   }
 
+  const perAccount = new Map();
+  for (const item of newMedia) {
+    const key = item.storageAccountKey || "default";
+    const current = perAccount.get(key) || { bytes: 0, count: 0 };
+    current.bytes += Number(item.sizeBytes) || 0;
+    current.count += 1;
+    perAccount.set(key, current);
+  }
+  await Promise.all(
+    [...perAccount.entries()].map(([key, value]) =>
+      adjustAccountCounters(key, { trackedBytes: value.bytes, assetCount: value.count }),
+    ),
+  );
+
   await recordActivity(req, {
     vaultId: updated.vaultId,
     action: "media_uploaded",
@@ -569,7 +631,7 @@ export const uploadMedia = asyncHandler(async (req, res) => {
 // @route   PATCH /api/vaults/:vaultId/media/:mediaId/star
 export const toggleStar = asyncHandler(async (req, res) => {
   const { vaultId, mediaId } = req.params;
-  const vault = await Vault.findOne({ vaultId });
+  const vault = await findActiveVault(vaultId);
   if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
@@ -596,7 +658,7 @@ export const deleteMedia = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
   const { ids = [] } = req.body;
 
-  const vault = await Vault.findOne({ vaultId });
+  const vault = await findActiveVault(vaultId);
   if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
@@ -605,40 +667,20 @@ export const deleteMedia = asyncHandler(async (req, res) => {
   const removeSet = new Set(ids.map((id) => id.toString()));
   const removed = vault.media.filter((m) => removeSet.has(m._id.toString()));
 
-  // Delete from Cloudinary
-  for (const mediaItem of removed) {
-    if (mediaItem.cloudinaryPublicId) {
-      await deleteCloudinaryAsset(mediaItem.cloudinaryPublicId, mediaItem.type);
-    }
-  }
-
-  vault.media = vault.media.filter((m) => !removeSet.has(m._id.toString()));
-
-  // Prune sharedIds if in 'selected' mode
-  if (vault.shareConfig?.type === 'selected' && Array.isArray(vault.shareConfig.sharedIds)) {
-    vault.shareConfig.sharedIds = vault.shareConfig.sharedIds.filter(id => !removeSet.has(id));
-  }
-
-  await vault.save();
-
-  if (removed.length > 0) {
-    await recordActivity(req, {
-      vaultId: vault.vaultId,
-      action: "media_deleted",
-      category: "media",
-      severity: "critical",
-      status: "success",
-      summary: `${removed.length} item${removed.length === 1 ? "" : "s"} permanently deleted`,
-      details: {
-        count: removed.length,
-        items: removed.slice(0, 10).map((m) => m.name),
-      },
+  if (removed.length) {
+    await archiveMedia({
+      vault,
+      mediaItems: removed,
+      via: "user_delete",
+      req,
     });
   }
 
+  const updated = await findActiveVault(vaultId);
+
   res.json({
     success: true,
-    vault: normalizeVault(vault),
+    vault: normalizeVault(updated || vault),
   });
 });
 
@@ -646,64 +688,74 @@ export const deleteMedia = asyncHandler(async (req, res) => {
 // @route   DELETE /api/vaults/:vaultId/all-media
 export const clearAllMedia = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
-  const vault = await Vault.findOne({ vaultId });
+  const vault = await findActiveVault(vaultId);
   if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
   }
 
-  // Delete all from Cloudinary
-  const clearedCount = vault.media.length;
-  for (const mediaItem of vault.media) {
-    if (mediaItem.cloudinaryPublicId) {
-      await deleteCloudinaryAsset(mediaItem.cloudinaryPublicId, mediaItem.type);
-    }
-  }
-
-  vault.media = [];
-
-  // Clear sharedIds when all media is removed
-  if (vault.shareConfig?.type === 'selected') {
-    vault.shareConfig.sharedIds = [];
-  }
-
-  await vault.save();
-
-  if (clearedCount > 0) {
-    await recordActivity(req, {
-      vaultId: vault.vaultId,
-      action: "media_cleared",
-      category: "media",
-      severity: "critical",
-      status: "success",
-      summary: "All media permanently cleared from vault",
-      details: { count: clearedCount },
+  const items = [...vault.media];
+  if (items.length) {
+    await archiveMedia({
+      vault,
+      mediaItems: items,
+      via: "clear_all",
+      req,
     });
   }
 
+  const updated = await findActiveVault(vaultId);
+
   res.json({
     success: true,
-    vault: normalizeVault(vault),
+    vault: normalizeVault(updated || vault),
   });
 });
 
-// @desc    Destroy an entire vault
+// @desc    Destroy an entire vault (soft-destroy: media is archived)
 // @route   DELETE /api/vaults/:vaultId
 export const destroyVault = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
-  const vault = await Vault.findOne({ vaultId });
+  const vault = await findActiveVault(vaultId);
   if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
   }
 
-  // Delete all assets from Cloudinary
   const destroyedMediaCount = vault.media.length;
-  for (const mediaItem of vault.media) {
-    if (mediaItem.cloudinaryPublicId) {
-      await deleteCloudinaryAsset(mediaItem.cloudinaryPublicId, mediaItem.type);
-    }
+
+  if (destroyedMediaCount) {
+    await archiveMedia({
+      vault,
+      mediaItems: [...vault.media],
+      via: "vault_destroyed",
+      req,
+    });
   }
+
+  // Cancel pending uploads and revoke biometric material for this vault.
+  await UploadJob.updateMany(
+    { vaultId, status: { $in: ["created", "uploading", "retrying", "stalled", "uploaded", "finalizing"] } },
+    { $set: { status: "cancelled", lastError: { code: "VAULT_DESTROYED", message: "Vault destroyed", retryable: false, at: new Date() } } },
+  );
+  await BiometricCredential.updateMany(
+    { vaultId, disabledAt: null },
+    { $set: { disabledAt: new Date() } },
+  );
+
+  vault.media = [];
+  vault.shareEnabled = false;
+  vault.shareConfig = { type: "full", sharedIds: [] };
+  vault.destroyedAt = new Date();
+  vault.destroyedReason = "user_destroyed";
+  vault.security = {
+    ...(vault.security || {}),
+    biometricRequired: false,
+    recoveryCodeHashes: [],
+    lockedUntil: null,
+    failedAttempts: 0,
+  };
+  await vault.save();
 
   await recordActivity(req, {
     vaultId: vault.vaultId,
@@ -711,11 +763,10 @@ export const destroyVault = asyncHandler(async (req, res) => {
     category: "vault",
     severity: "critical",
     status: "success",
-    summary: "Vault permanently destroyed",
+    summary: "Vault removed — a backup copy of its media is kept in the secure archive",
     details: { mediaCount: destroyedMediaCount, name: vault.name },
   });
 
-  await vault.deleteOne();
   res.json({ success: true, message: "Vault destroyed" });
 });
 
@@ -725,7 +776,7 @@ export const updateShareSettings = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
   const { shareEnabled, shareConfig } = req.body;
 
-  const vault = await Vault.findOne({ vaultId });
+  const vault = await findActiveVault(vaultId);
   if (!vault) {
     res.status(404);
     throw new Error("Vault not found");
@@ -807,7 +858,7 @@ export const updateShareSettings = asyncHandler(async (req, res) => {
 // @route   GET /api/public/vault/:shareCode
 export const getSharedVault = asyncHandler(async (req, res) => {
   const { shareCode } = req.params;
-  const vault = await Vault.findOne({ shareCode, shareEnabled: true });
+  const vault = await Vault.findOne({ shareCode, shareEnabled: true, destroyedAt: null });
 
   if (!vault) {
     res.status(404);
@@ -861,7 +912,7 @@ export const batchSyncVaults = asyncHandler(async (req, res) => {
 
   // Only the authenticated vault can be read with this session.
   const vaults = vaultIds.includes(req.vaultId)
-    ? await Vault.find({ vaultId: req.vaultId })
+    ? await Vault.find({ vaultId: req.vaultId, destroyedAt: null })
     : [];
   const vaultMap = {};
   vaults.forEach((v) => {
