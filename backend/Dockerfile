@@ -15,9 +15,10 @@ COPY . .
 
 # Set environment
 ENV NODE_ENV=production
+ENV PORT=5000
 
 # Expose correct port
-EXPOSE 1000
+EXPOSE 5000
 
-# Run app (NO nodemon)
-CMD ["node", "server.js"]
+# Run the API entrypoint (no nodemon)
+CMD ["node", "index.js"]
