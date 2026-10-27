@@ -5,7 +5,7 @@ const webAuthnChallengeSchema = new mongoose.Schema(
     vaultId: { type: String, required: true, index: true },
     purpose: {
       type: String,
-      enum: ["registration", "authentication"],
+      enum: ["registration", "authentication", "admin-authentication", "admin-registration"],
       required: true,
     },
     challenge: { type: String, required: true },
