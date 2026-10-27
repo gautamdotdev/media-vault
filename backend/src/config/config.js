@@ -28,6 +28,24 @@ if (missing.length > 0) {
 }
 
 const isProduction = process.env.NODE_ENV === "production";
+
+const numberFromEnv = (name, fallback) => {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+};
+
+const booleanFromEnv = (name, fallback = false) => {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  return ["1", "true", "yes", "on"].includes(String(raw).toLowerCase());
+};
+
+const adminVaultIds = String(process.env.ADMIN_VAULT_IDS || "")
+  .split(",")
+  .map((id) => id.trim())
+  .filter(Boolean);
 const sessionSecret =
   process.env.SESSION_SECRET ||
   (isProduction ? null : "dev-only-insecure-session-secret-change-me");
@@ -62,6 +80,27 @@ export const env = {
   bcryptCost: bcryptCostIsValid ? configuredBcryptCost : 12,
   webauthnRpId: process.env.WEBAUTHN_RP_ID || "localhost",
   webauthnRpName: process.env.WEBAUTHN_RP_NAME || "Media Vault",
+
+  // ---- Optional v2 configuration (never required) ----
+  adminVaultIds,
+  adminRequireBiometric: booleanFromEnv("ADMIN_REQUIRE_BIOMETRIC", false),
+  adminSessionIdleMinutes: Math.max(1, numberFromEnv("ADMIN_SESSION_IDLE_MINUTES", 20)),
+  adminSessionMaxHours: Math.max(1, numberFromEnv("ADMIN_SESSION_MAX_HOURS", 8)),
+  storageEncryptionKey: process.env.STORAGE_ENCRYPTION_KEY || null,
+  storageEncryptionKeyPrevious: process.env.STORAGE_ENCRYPTION_KEY_PREVIOUS || null,
+  archiveAccessMaxDays: Math.max(1, numberFromEnv("ARCHIVE_ACCESS_MAX_DAYS", 365)),
+  archiveUrlTtlSeconds: Math.max(30, numberFromEnv("ARCHIVE_URL_TTL_SECONDS", 600)),
+  uploadJobTtlHours: Math.max(1, numberFromEnv("UPLOAD_JOB_TTL_HOURS", 168)),
+  cronSecret: process.env.CRON_SECRET || null,
+  enableInternalSweeper: booleanFromEnv("ENABLE_INTERNAL_SWEEPER", false),
+  mongoStorageLimitBytes: numberFromEnv("MONGO_STORAGE_LIMIT_BYTES", null),
+  isVercel: process.env.VERCEL === "1" || Boolean(process.env.VERCEL),
+};
+
+export const features = {
+  uploadJobs: booleanFromEnv("FEATURE_UPLOAD_JOBS", true),
+  archive: booleanFromEnv("FEATURE_ARCHIVE", true),
+  admin: adminVaultIds.length > 0 && booleanFromEnv("FEATURE_ADMIN", true),
 };
 
 export const isConfigValid = configProblems.length === 0;

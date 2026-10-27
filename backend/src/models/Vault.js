@@ -10,6 +10,15 @@ const mediaSchema = new mongoose.Schema(
     url: { type: String, default: null },
     duration: { type: String, default: undefined },
     cloudinaryPublicId: { type: String, default: null },
+    // --- v2 additive fields (old documents stay valid) ---
+    storageAccountKey: { type: String, default: "default" },
+    sizeBytes: { type: Number, default: null },
+    resourceType: { type: String, default: null },
+    format: { type: String, default: null },
+    width: { type: Number, default: null },
+    height: { type: Number, default: null },
+    uploadJobId: { type: String, default: null },
+    migratedFrom: { type: Object, default: null },
   },
   { timestamps: true, bufferCommands: false },
 );
@@ -41,8 +50,15 @@ const vaultSchema = new mongoose.Schema(
       failedAttempts: { type: Number, default: 0 },
       lockedUntil: { type: Date, default: null },
     },
+    // --- v2 additive fields ---
+    storageAccountKey: { type: String, default: null },
+    storagePin: { type: String, default: null },
+    destroyedAt: { type: Date, default: null },
+    destroyedReason: { type: String, default: null },
   },
   { timestamps: true, bufferCommands: false },
 );
+
+vaultSchema.index({ destroyedAt: 1 }, { sparse: true });
 
 export const Vault = mongoose.model("Vault", vaultSchema);
