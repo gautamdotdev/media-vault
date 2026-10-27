@@ -1,86 +1,37 @@
 import crypto from "crypto";
-import { cloudinary } from "../config/cloudinary.js";
-import { Vault } from "../models/Vault.js";
+import { UploadJob } from "../models/UploadJob.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { AppError } from "../utils/errors.js";
+import { activeVaultExists } from "../utils/vault.js";
+import {
+  CHUNK_SIZE,
+  MAX_CHUNKS,
+  MAX_FILE_SIZE,
+  SINGLE_UPLOAD_THRESHOLD,
+  assertOwnedPublicId,
+  assertVaultId,
+  buildSignature,
+  createJobs,
+  folderForVault,
+  normalizeResourceType,
+  parseFileSize,
+} from "../services/uploadJobService.js";
+import { findResource, signUpload, getAccountCredentials } from "../services/cloudinaryClient.js";
+import { pickAccountForUpload } from "../services/storageRouter.js";
 
-export const MAX_FILE_SIZE = 500 * 1024 * 1024; // 500 MB
-export const CHUNK_SIZE = 6 * 1024 * 1024; // 6 MB
-export const SINGLE_UPLOAD_THRESHOLD = 20 * 1024 * 1024; // 20 MB
-export const MAX_CHUNKS = Math.ceil(MAX_FILE_SIZE / CHUNK_SIZE);
-
-const VAULT_FOLDER_PREFIX = "media-vault";
-
-function httpError(status, message) {
-  const error = new Error(message);
-  error.statusCode = status;
-  return error;
-}
-
-function assertVaultId(vaultId) {
-  if (typeof vaultId !== "string" || !/^[A-Za-z0-9_-]{4,64}$/.test(vaultId)) {
-    throw httpError(400, "A valid vaultId is required");
-  }
-  return vaultId;
-}
-
-function folderForVault(vaultId) {
-  return `${VAULT_FOLDER_PREFIX}/${vaultId}`;
-}
-
-function assertOwnedPublicId(publicId, vaultId) {
-  const prefix = `${folderForVault(vaultId)}/`;
-  if (typeof publicId !== "string" || !publicId.startsWith(prefix)) {
-    throw httpError(400, "publicId does not belong to this vault");
-  }
-  if (publicId.length > 300 || publicId.includes("..")) {
-    throw httpError(400, "Invalid publicId");
-  }
-  return publicId;
-}
-
-function signCloudinaryParams(params, apiSecret) {
-  const stringToSign = Object.keys(params)
-    .sort()
-    .map((key) => `${key}=${params[key]}`)
-    .join("&");
-
-  return crypto.createHash("sha1").update(stringToSign + apiSecret).digest("hex");
-}
-
-function cloudinaryCredentials() {
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-  const apiKey = process.env.CLOUDINARY_API_KEY;
-  const apiSecret = process.env.CLOUDINARY_API_SECRET;
-
-  if (!cloudName || !apiKey || !apiSecret) {
-    throw httpError(500, "Cloudinary environment variables are not configured");
-  }
-
-  return { cloudName, apiKey, apiSecret };
-}
-
-function normalizeResourceType(resourceType) {
-  return resourceType === "video" || resourceType === "image" ? resourceType : "auto";
-}
-
-function parseFileSize(fileSize) {
-  const size = Number(fileSize);
-  if (!Number.isFinite(size) || size <= 0) {
-    throw httpError(400, "fileSize must be a positive number");
-  }
-  if (size > MAX_FILE_SIZE) {
-    throw httpError(413, `File exceeds the maximum allowed size of ${MAX_FILE_SIZE / (1024 * 1024)}MB`);
-  }
-  return Math.ceil(size);
-}
+export { MAX_FILE_SIZE, CHUNK_SIZE, SINGLE_UPLOAD_THRESHOLD, MAX_CHUNKS };
 
 async function assertVaultExists(vaultId) {
-  const exists = await Vault.exists({ vaultId });
-  if (!exists) {
-    throw httpError(404, "Vault not found");
+  if (!(await activeVaultExists(vaultId))) {
+    throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
   }
 }
 
+/**
+ * Legacy single-upload signature. Creates a lightweight UploadJob so the file
+ * is bound to one storage account for its whole life, then returns the exact
+ * legacy response shape (plus `job_id`).
+ */
 export const getUploadSignature = asyncHandler(async (req, res) => {
   const { vaultId, fileName, fileSize, resourceType = "auto" } = req.body;
 
@@ -88,36 +39,27 @@ export const getUploadSignature = asyncHandler(async (req, res) => {
   await assertVaultExists(vaultId);
 
   if (typeof fileName !== "string" || !fileName.trim()) {
-    throw httpError(400, "fileName is required");
+    throw new AppError("fileName is required", 400, "VALIDATION_ERROR");
   }
 
   const size = parseFileSize(fileSize);
-  const { cloudName, apiKey, apiSecret } = cloudinaryCredentials();
-
-  const folder = folderForVault(vaultId);
-  const publicId = `${folder}/${crypto.randomUUID()}`;
-  const timestamp = Math.floor(Date.now() / 1000);
-
-  const paramsToSign = { folder, public_id: publicId, timestamp };
-  const signature = signCloudinaryParams(paramsToSign, apiSecret);
-
-  const chunked = size > SINGLE_UPLOAD_THRESHOLD;
-  const totalChunks = chunked ? Math.ceil(size / CHUNK_SIZE) : 1;
-
-  res.json({
-    success: true,
-    signature,
-    timestamp,
-    api_key: apiKey,
-    cloud_name: cloudName,
-    folder,
-    resource_type: normalizeResourceType(resourceType),
-    public_id: publicId,
-    chunked,
-    chunk_size: CHUNK_SIZE,
-    total_chunks: totalChunks,
-    max_file_size: MAX_FILE_SIZE,
+  const [job] = await createJobs({
+    vaultId,
+    batchId: null,
+    deviceId: req.headers["x-client-device-id"] || null,
+    deviceName: req.headers["x-client-device-name"] || null,
+    files: [
+      {
+        clientId: `legacy_${crypto.randomUUID()}`,
+        fileName,
+        fileSize: size,
+        resourceType: normalizeResourceType(resourceType),
+      },
+    ],
   });
+
+  const signature = job.signature;
+  res.json({ success: true, ...signature });
 });
 
 export const getChunkedUploadSignature = asyncHandler(async (req, res) => {
@@ -131,27 +73,26 @@ export const getChunkedUploadSignature = asyncHandler(async (req, res) => {
   const index = Number(chunkIndex);
 
   if (!Number.isInteger(chunkCount) || chunkCount < 1 || chunkCount > MAX_CHUNKS) {
-    throw httpError(400, "Invalid totalChunks");
+    throw new AppError("Invalid totalChunks", 400, "VALIDATION_ERROR");
   }
   if (!Number.isInteger(index) || index < 0 || index >= chunkCount) {
-    throw httpError(400, "Invalid chunkIndex");
+    throw new AppError("Invalid chunkIndex", 400, "VALIDATION_ERROR");
   }
 
   const size = parseFileSize(fileSize);
   const expectedChunks = Math.max(1, Math.ceil(size / CHUNK_SIZE));
   if (chunkCount !== expectedChunks) {
-    throw httpError(400, "totalChunks does not match fileSize");
+    throw new AppError("totalChunks does not match fileSize", 400, "VALIDATION_ERROR");
   }
 
-  const { cloudName, apiKey, apiSecret } = cloudinaryCredentials();
+  // A stale client may re-sign a chunk for a job created by /sign or /jobs.
+  const job = await UploadJob.findOne({ vaultId, publicId });
+  const accountKey = job?.storageAccountKey || (await pickAccountForUpload({ vaultId, fileSize: size }));
+
   const folder = folderForVault(vaultId);
   const timestamp = Math.floor(Date.now() / 1000);
-
-  // Cloudinary chunked uploads are authenticated exactly like a normal upload.
-  // The chunk boundaries travel in Content-Range / X-Unique-Upload-Id headers,
-  // not in the signed body, so they must not be added to the signature.
-  const paramsToSign = { folder, public_id: publicId, timestamp };
-  const signature = signCloudinaryParams(paramsToSign, apiSecret);
+  const signature = await signUpload(accountKey, { folder, public_id: publicId, timestamp });
+  const { cloudName, apiKey } = await getAccountCredentials(accountKey);
 
   res.json({
     success: true,
@@ -164,6 +105,7 @@ export const getChunkedUploadSignature = asyncHandler(async (req, res) => {
     public_id: publicId,
     chunk_size: CHUNK_SIZE,
     total_chunks: chunkCount,
+    ...(job ? { job_id: job.jobId } : {}),
   });
 });
 
@@ -173,29 +115,38 @@ export const completeChunkedUpload = asyncHandler(async (req, res) => {
   assertVaultId(vaultId);
   assertOwnedPublicId(publicId, vaultId);
 
+  const job = await UploadJob.findOne({ vaultId, publicId });
+  const accountKey = job?.storageAccountKey || "default";
   const type = normalizeResourceType(resourceType);
-  const lookupType = type === "auto" ? "image" : type;
 
-  const result = await cloudinary.api.resource(publicId, {
-    resource_type: lookupType,
-  });
+  const found = await findResource(
+    accountKey,
+    publicId,
+    type === "auto" ? null : type,
+  );
 
-  if (!result?.secure_url) {
-    throw httpError(502, "Cloudinary has not finished processing this upload");
+  if (!found?.result?.secure_url) {
+    throw new AppError("Cloudinary has not finished processing this upload", 502, "ASSET_NOT_READY");
   }
 
-  res.json({ success: true, result });
+  if (job && ["created", "uploading", "retrying"].includes(job.status)) {
+    job.status = "uploaded";
+    job.heartbeatAt = new Date();
+    await job.save();
+  }
+
+  res.json({ success: true, result: found.result });
 });
 
-export const deleteUpload = asyncHandler(async (req, res) => {
-  const { publicId, vaultId, resourceType = "image" } = req.body;
-
-  assertVaultId(vaultId);
-  assertOwnedPublicId(publicId, vaultId);
-
-  const result = await cloudinary.uploader.destroy(publicId, {
-    resource_type: resourceType === "video" ? "video" : "image",
+/**
+ * Asset deletion is disabled by design: media is archived, never destroyed.
+ * No first-party caller remains; stale clients receive an explicit 410.
+ */
+export const deleteUpload = asyncHandler(async (_req, res) => {
+  res.status(410).json({
+    success: false,
+    message:
+      "Direct asset deletion is disabled. Deleted media is moved to the secure admin archive.",
+    code: "DESTROY_DISABLED",
   });
-
-  res.json({ success: true, result });
 });

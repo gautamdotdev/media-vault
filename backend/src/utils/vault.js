@@ -1,3 +1,5 @@
+import { Vault } from "../models/Vault.js";
+
 export const makeVaultId = () => {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   const seg = () =>
@@ -9,6 +11,39 @@ export const makeShareCode = () => {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
   return Array.from({ length: 12 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
 };
+
+/**
+ * Soft-destroyed vaults behave exactly like "not found" for the client, while
+ * admin tooling can still load them without this filter.
+ */
+export async function findActiveVault(vaultId, projection = null) {
+  const query = Vault.findOne({ vaultId, destroyedAt: null });
+  if (projection) query.select(projection);
+  return query;
+}
+
+export async function activeVaultExists(vaultId) {
+  return Vault.exists({ vaultId, destroyedAt: null });
+}
+
+export function mediaToClient(m) {
+  return {
+    id: m._id ? m._id.toString() : String(m.id),
+    type: m.type,
+    name: m.name,
+    size: m.size,
+    date: m.date,
+    starred: m.starred,
+    url: m.url,
+    duration: m.duration,
+    cloudinaryPublicId: m.cloudinaryPublicId,
+    sizeBytes: m.sizeBytes ?? null,
+    format: m.format ?? null,
+    resourceType: m.resourceType ?? m.type,
+    width: m.width ?? null,
+    height: m.height ?? null,
+  };
+}
 
 export const normalizeVault = (vaultDoc) => {
   const vault = vaultDoc.toObject();
@@ -26,17 +61,7 @@ export const normalizeVault = (vaultDoc) => {
       biometricRequired: Boolean(vault.security?.biometricRequired),
       hasRecoveryCodes: (vault.security?.recoveryCodeHashes?.length || 0) > 0,
     },
-    media: vault.media.map((m) => ({
-      id: m._id.toString(),
-      type: m.type,
-      name: m.name,
-      size: m.size,
-      date: m.date,
-      starred: m.starred,
-      url: m.url,
-      duration: m.duration,
-      cloudinaryPublicId: m.cloudinaryPublicId,
-    })),
+    media: vault.media.map((m) => mediaToClient(m)),
   };
 };
 
@@ -53,16 +78,12 @@ export const normalizeSharedVault = (vaultDoc) => {
     name: vault.name,
     description: vault.description,
     themeColor: vault.themeColor,
-    media: media.map((m) => ({
-      id: m._id.toString(),
-      type: m.type,
-      name: m.name,
-      size: m.size,
-      date: m.date,
-      starred: m.starred,
-      url: m.url,
-      duration: m.duration,
-    })),
+    media: media.map((m) => {
+      const item = mediaToClient(m);
+      // Shared links never expose storage internals.
+      delete item.sizeBytes;
+      return item;
+    }),
   };
 };
 
