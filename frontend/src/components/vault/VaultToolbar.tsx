@@ -1,7 +1,7 @@
 import {
   ArrowLeft, Search, Upload, X, Grid3X3, List,
   CheckSquare, MoreHorizontal, RefreshCw, Share2, Settings,
-  Sun, Moon,
+  Sun, Moon, Shield,
 } from 'lucide-react';
 import type { FilterOption, ViewMode } from './types';
 
@@ -126,6 +126,13 @@ export function VaultToolbar({
                   >
                     <Settings size={15} className="text-vault-muted" />
                     Vault settings
+                  </button>
+                  <button
+                    onClick={() => { window.location.assign('/admin'); }}
+                    className="flex w-full items-center gap-2.5 border-t border-vault-border px-3 py-2.5 text-left text-sm text-vault-text transition-colors hover:bg-vault-elevated"
+                  >
+                    <Shield size={15} className="text-vault-muted" />
+                    Admin console
                   </button>
                 </div>
               </>
