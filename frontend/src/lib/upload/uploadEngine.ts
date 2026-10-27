@@ -1,5 +1,8 @@
 import PQueue from "p-queue";
 import pRetry from "p-retry";
+import { apiUrl } from "../api";
+import { authHeaders } from "../session";
+import { getDeviceHeaders } from "../deviceInfo";
 
 export interface UploadProgress {
   loaded: number;
@@ -295,9 +298,13 @@ async function uploadChunked(
   // The final chunk response already describes the finished asset. The explicit
   // completion call confirms processing and is used as the source of truth.
   try {
-    const response = await fetch("/api/uploads/complete-chunked", {
+    const response = await fetch(apiUrl("/api/uploads/complete-chunked"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders(task.vaultId),
+        ...getDeviceHeaders(),
+      },
       body: JSON.stringify({
         vaultId: task.vaultId,
         publicId: baseParams.public_id,

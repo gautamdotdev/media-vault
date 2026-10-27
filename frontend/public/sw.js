@@ -42,6 +42,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Admin pages and admin APIs are memory-only: never serve them from cache and
+  // never write them to cache.
+  if (
+    url.pathname === '/admin' ||
+    url.pathname.startsWith('/admin/') ||
+    url.pathname.startsWith('/api/admin')
+  ) {
+    event.respondWith(fetch(request));
+    return;
+  }
+
+  // Cloudinary authenticated delivery and private download URLs are signed and
+  // short-lived. Caching them would outlive the grant.
+  if (
+    /cloudinary\.com$/i.test(url.hostname) &&
+    (url.pathname.includes('/authenticated/') || /\/download(?:[?#]|$)/i.test(url.pathname))
+  ) {
+    event.respondWith(fetch(request));
+    return;
+  }
+
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(handleApiRequest(request));
     return;

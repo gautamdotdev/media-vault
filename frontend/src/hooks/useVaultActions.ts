@@ -7,6 +7,8 @@ import { clearSession } from "@/lib/session";
 import { clearOfflineVerifier } from "@/lib/offlineAuth";
 import { queueOperation } from "@/lib/sync";
 import { queueFilesForLaterUpload, uploadFilesToCloudinary } from "@/lib/cloudinaryUpload";
+import { uploadV2Files } from "@/lib/upload/v2/uploadV2Engine";
+import { uploadV2Enabled } from "@/lib/upload/uploadConfig";
 import type { UploadProgress, UploadStage } from "@/lib/upload/uploadEngine";
 import { useVaultStore } from "@/stores/useVaultStore";
 import type { Vault } from "@/components/vault/types";
@@ -149,7 +151,43 @@ export function useVaultActions(vaultId: string) {
     async (
       files: File[],
       onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
-    ): Promise<{ failed: number; queued?: boolean }> => {
+      options?: { retryClientId?: string },
+    ): Promise<{ failed: number; queued?: boolean; pending?: number }> => {
+      if (uploadV2Enabled) {
+        let commitChain: Promise<void> = Promise.resolve();
+        const result = await uploadV2Files({
+          vaultId,
+          files,
+          retryClientId: options?.retryClientId,
+          onProgress,
+          onFileComplete: (media) => {
+            commitChain = commitChain.then(async () => {
+              const current = currentVault();
+              if (!current) return;
+              if (current.media.some((item) => item.id === media.id)) return;
+              await commit({ ...current, media: [media, ...current.media] });
+            });
+            return commitChain;
+          },
+        });
+
+        await commitChain;
+
+        if (result.failed.length > 0) {
+          throw new Error(
+            result.failed.length === 1
+              ? result.failed[0].error.message
+              : `${result.failed.length} of ${files.length} uploads failed`,
+          );
+        }
+
+        return {
+          failed: result.failed.length,
+          queued: result.queued,
+          pending: result.pending.length,
+        };
+      }
+
       if (!navigator.onLine) {
         await queueFilesForLaterUpload(vaultId, files, onProgress);
         return { failed: 0, queued: true };
@@ -175,7 +213,7 @@ export function useVaultActions(vaultId: string) {
 
       return { failed: result.failed.length };
     },
-    [commit, vaultId],
+    [commit, currentVault, vaultId],
   );
 
   return {

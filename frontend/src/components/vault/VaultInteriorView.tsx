@@ -7,6 +7,8 @@ import { useToast } from './Toast';
 import { MediaPreview } from './MediaPreview';
 import { DangerConfirmDialog } from './DangerConfirmDialog';
 import { UploadView } from './UploadView';
+import { UploadViewV2 } from './UploadViewV2';
+import { ArchiveView } from './ArchiveView';
 import { VaultSettingsView } from './VaultSettingsView';
 import { VaultLogsView } from './VaultLogsView';
 import { ShareDrawer } from './ShareDrawer';
@@ -16,6 +18,7 @@ import { isImageMedia, isVideoMedia } from './mediaType';
 import { SelectionBar } from './SelectionBar';
 import { useVaultStore } from '@/stores/useVaultStore';
 import { useVaultActions } from '@/hooks/useVaultActions';
+import { uploadV2Enabled } from '@/lib/upload/uploadConfig';
 import type { Vault, FilterOption, SortOption, ViewMode, ShareAction } from './types';
 
 
@@ -108,10 +111,12 @@ function VaultInteriorContent({
   const shareSelectPath = `${vaultBase}/share/select`;
   const settingsPath = `${vaultBase}/settings`;
   const logsPath = `${vaultBase}/settings/logs`;
+  const archivePath = `${vaultBase}/archive`;
   const shareDrawerOpen = normalizedPath === sharePath;
   const shareSelectRoute = normalizedPath === shareSelectPath;
   const settingsView = normalizedPath === settingsPath;
   const logsView = normalizedPath === logsPath;
+  const archiveView = normalizedPath === archivePath;
   const logsSecurityOnly = new URLSearchParams(location.search).get('category') === 'security';
 
 
@@ -311,7 +316,7 @@ function VaultInteriorContent({
     await onRemoveMedia(ids);
     setSelected(new Set());
     setSelectMode(false);
-    showToast('success', `${ids.length} item(s) removed`);
+    showToast('success', `${ids.length} item(s) moved to the secure archive`);
   }, [onRemoveMedia, showToast]);
 
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
@@ -365,22 +370,49 @@ function VaultInteriorContent({
   }, [setSelected]);
 
   if (uploadView) {
-    return <UploadView
-      initialFiles={droppedFiles}
-      onClose={() => { setUploadView(false); setDroppedFiles([]); }}
-      onUpload={async (files, onProgress) => {
-        const result = await onUploadMedia(files, onProgress);
-        if (!result?.failed) {
-          showToast(
-            'success',
-            result?.queued
-              ? `${files.length} file(s) queued — they will upload when you are back online`
+    const handleUpload = async (files: File[], onProgress?: Parameters<typeof onUploadMedia>[1]) => {
+      const result = await onUploadMedia(files, onProgress);
+      if (!result?.failed) {
+        showToast(
+          'success',
+          result?.queued
+            ? `${files.length} file(s) queued — they will upload when you are back online`
+            : result?.pending
+              ? `${files.length} file(s) uploaded; ${result.pending} still processing`
               : `${files.length} file(s) uploaded`,
-          );
-        }
-        return result ?? { failed: 0 };
-      }}
-    />;
+        );
+      }
+      return result ?? { failed: 0 };
+    };
+
+    if (uploadV2Enabled) {
+      return (
+        <UploadViewV2
+          vaultId={vaultId}
+          initialFiles={droppedFiles}
+          onClose={() => { setUploadView(false); setDroppedFiles([]); }}
+          onUpload={handleUpload}
+        />
+      );
+    }
+
+    return (
+      <UploadView
+        initialFiles={droppedFiles}
+        onClose={() => { setUploadView(false); setDroppedFiles([]); }}
+        onUpload={handleUpload}
+      />
+    );
+  }
+
+  if (archiveView) {
+    return (
+      <ArchiveView
+        vaultId={vaultId}
+        vaultName={vault.name}
+        onBack={() => navigate(settingsPath)}
+      />
+    );
   }
 
   if (logsView) {
@@ -398,6 +430,7 @@ function VaultInteriorContent({
       onUpdate={onUpdateVault}
       onClose={() => navigate(vaultBase)}
       onOpenLogs={(category = 'all') => navigate(category === 'security' ? `${logsPath}?category=security` : logsPath)}
+      onOpenArchive={() => navigate(archivePath)}
       onDeleteAll={onClearAllMedia}
       onDestroyVault={onDeleteVault}
       onRevokeAccess={onRevokeAccess}
@@ -545,15 +578,16 @@ function VaultInteriorContent({
       <DangerConfirmDialog
         open={confirmBulkDelete}
         onOpenChange={setConfirmBulkDelete}
-        title={`Permanently delete ${selected.size} item${selected.size === 1 ? '' : 's'}?`}
-        description="The selected media will be removed from Cloudinary and from this vault. This cannot be undone."
+        title={`Move ${selected.size} item${selected.size === 1 ? '' : 's'} to the secure archive?`}
+        description="The selected media disappears from this vault but is not destroyed. It is moved to the administrator-only backup archive, where access requires an approved request."
         consequences={[
-          `${selected.size} media file${selected.size === 1 ? '' : 's'} will be deleted from storage`,
+          `${selected.size} media file${selected.size === 1 ? '' : 's'} will leave this vault`,
+          'The original Cloudinary asset is preserved in the secure archive',
           'Removal from any selected-only share link',
-          'No backup or restore option is available',
+          'Restoring an item requires an administrator-approved backup request',
         ]}
-        phrase="DELETE"
-        confirmLabel="Delete permanently"
+        phrase="ARCHIVE"
+        confirmLabel="Move to archive"
         onConfirm={() => { void deleteMedia([...selected]); setConfirmBulkDelete(false); }}
       />
     </div>

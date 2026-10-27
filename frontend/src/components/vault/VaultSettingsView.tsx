@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Activity,
+  Archive,
   ArrowLeft,
   ChevronRight,
   Download,
@@ -49,6 +50,7 @@ export function VaultSettingsView({
   onUpdate,
   onClose,
   onOpenLogs,
+  onOpenArchive,
   onDeleteAll,
   onDestroyVault,
   onRevokeAccess,
@@ -57,6 +59,7 @@ export function VaultSettingsView({
   onUpdate: (v: Vault) => Promise<void> | void;
   onClose: () => void;
   onOpenLogs: (category?: 'security' | 'all') => void;
+  onOpenArchive: () => void;
   onDeleteAll: () => Promise<void> | void;
   onDestroyVault: () => Promise<void> | void;
   onRevokeAccess: () => void;
@@ -226,6 +229,25 @@ export function VaultSettingsView({
             </p>
           </Section>
 
+          <Section
+            icon={<Archive size={15} />}
+            title="Backup archive"
+            description="Deleted media is preserved in an administrator-only archive."
+          >
+            <button
+              onClick={onOpenArchive}
+              className="flex w-full items-center justify-between gap-3 border border-vault-border bg-vault-bg px-3 py-3 text-left transition-colors hover:bg-vault-elevated"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-vault-text">Open backup archive</p>
+                <p className="truncate text-[10px] text-vault-muted">
+                  Request time-limited access to view or download archived media
+                </p>
+              </div>
+              <ChevronRight size={16} className="flex-shrink-0 text-vault-muted" />
+            </button>
+          </Section>
+
           <section className="border border-vault-danger/25 bg-vault-danger/[0.03]">
             <button
               onClick={() => setShowDanger((current) => !current)}
@@ -234,7 +256,7 @@ export function VaultSettingsView({
               <div>
                 <h2 className="text-xs font-semibold text-vault-danger">Danger zone</h2>
                 <p className="mt-0.5 text-[10px] text-vault-muted">
-                  Irreversible actions that remove media or the entire vault.
+                  Media is moved to the secure archive, never destroyed.
                 </p>
               </div>
               <ChevronRight
@@ -246,9 +268,9 @@ export function VaultSettingsView({
               <div className="space-y-3 border-t border-vault-danger/20 px-4 py-4">
                 <div className="flex items-start justify-between gap-3 border border-vault-border bg-vault-bg p-3">
                   <div>
-                    <p className="text-xs font-medium text-vault-text">Clear all media</p>
+                    <p className="text-xs font-medium text-vault-text">Archive all media</p>
                     <p className="mt-0.5 text-[10px] text-vault-muted">
-                      Removes all {vault.media.length} item(s). The vault itself stays.
+                      Moves all {vault.media.length} item(s) to the backup archive. The vault itself stays.
                     </p>
                   </div>
                   <button
@@ -256,14 +278,14 @@ export function VaultSettingsView({
                     disabled={vault.media.length === 0}
                     className="flex-shrink-0 border border-vault-danger/30 px-3 py-1.5 text-[10px] font-medium text-vault-danger transition-colors hover:bg-vault-danger/10 disabled:opacity-30"
                   >
-                    Clear
+                    Archive
                   </button>
                 </div>
                 <div className="flex items-start justify-between gap-3 border border-vault-danger/25 bg-vault-danger/5 p-3">
                   <div>
                     <p className="text-xs font-medium text-vault-text">Destroy vault</p>
                     <p className="mt-0.5 text-[10px] text-vault-muted">
-                      Deletes the vault, every media file, and its share link.
+                      Removes the vault and its share link. Its media stays in the secure archive.
                     </p>
                   </div>
                   <button
@@ -291,19 +313,20 @@ export function VaultSettingsView({
       <DangerConfirmDialog
         open={confirmClearAll}
         onOpenChange={setConfirmClearAll}
-        title={`Permanently clear all ${vault.media.length} media item(s)?`}
-        description="Every file will be deleted from Cloudinary and removed from this vault. The vault and its settings will remain."
+        title={`Move all ${vault.media.length} media item(s) to the archive?`}
+        description="Every file leaves this vault and is preserved in the administrator-only backup archive. The vault and its settings remain."
         consequences={[
-          `${vault.media.length} media file(s) will be deleted permanently`,
+          `${vault.media.length} media file(s) will leave this vault`,
+          'The original Cloudinary assets are preserved, not destroyed',
           'Selected-only share links will become empty',
-          'This cannot be undone or restored',
+          'Restoring items requires an administrator-approved backup request',
         ]}
-        phrase="CLEAR ALL"
-        confirmLabel="Clear all media"
+        phrase="ARCHIVE ALL"
+        confirmLabel="Archive all media"
         onConfirm={async () => {
           await onDeleteAll();
           setConfirmClearAll(false);
-          showToast('success', 'All media cleared');
+          showToast('success', 'All media moved to the archive');
         }}
       />
 
@@ -311,10 +334,10 @@ export function VaultSettingsView({
         open={confirmDestroy}
         onOpenChange={setConfirmDestroy}
         title={`Destroy “${vault.name}” forever?`}
-        description="The vault, every media file, configured security settings, and the public share link will be permanently deleted."
+        description="The vault, configured security settings, and public share link will be permanently removed. Its media is moved to the secure archive first."
         consequences={[
           `The vault “${vault.name}” will be removed from the server`,
-          `${vault.media.length} media file(s) will be deleted from Cloudinary`,
+          `${vault.media.length} media file(s) will be preserved in the secure archive`,
           'The public share link will stop working immediately',
           'You will not be able to unlock this vault again',
         ]}

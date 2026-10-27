@@ -67,7 +67,21 @@ export default defineConfig({
       workbox: {
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // Admin pages are never served from the precache: a refreshed /admin
+        // tab must hit the network and start with no in-memory session.
+        navigateFallbackDenylist: [/^\/admin/],
         runtimeCaching: [
+          // Signed archive URLs must never be persisted by the service worker.
+          {
+            urlPattern:
+              /^https:\/\/res\.cloudinary\.com\/[^/]+\/(?:image|video|raw)\/authenticated\//i,
+            handler: 'NetworkOnly',
+          },
+          {
+            urlPattern:
+              /^https:\/\/res\.cloudinary\.com\/[^/]+\/(?:image|video|raw)\/download(?:[?#]|$)/i,
+            handler: 'NetworkOnly',
+          },
           {
             urlPattern: /^https:\/\/res\.cloudinary\.com\/.*/i,
             handler: 'CacheFirst',
