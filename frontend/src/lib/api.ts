@@ -180,6 +180,149 @@ export interface CreateVaultResult {
   recoveryCodes?: string[];
 }
 
+// ---------------------------------------------------------------- Upload v2
+
+export type UploadJobStatus =
+  | "created"
+  | "uploading"
+  | "retrying"
+  | "stalled"
+  | "uploaded"
+  | "finalizing"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "expired";
+
+export interface UploadJobSignature extends UploadSignatureResponse {
+  signatureExpiresAt?: string;
+  job_id?: string;
+}
+
+export interface UploadJob {
+  jobId: string;
+  clientId: string;
+  vaultId: string;
+  batchId: string | null;
+  fileName: string;
+  fileSize: number;
+  mimeType: string | null;
+  resourceType: "image" | "video" | "auto";
+  fingerprint?: string | null;
+  storageAccountKey: string;
+  publicId: string;
+  uploadId: string;
+  chunked: boolean;
+  chunkSize: number;
+  totalChunks: number;
+  uploadedChunks: number[];
+  bytesUploaded: number;
+  status: UploadJobStatus;
+  attempts: number;
+  autoRetryRound: number;
+  lastError: { code?: string | null; message?: string | null; retryable?: boolean; at?: string | null } | null;
+  deviceId?: string | null;
+  deviceName?: string | null;
+  heartbeatAt?: string | null;
+  mediaId?: string | null;
+  completedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  signature?: UploadJobSignature | null;
+}
+
+export interface UploadJobCreateInput {
+  clientId: string;
+  fileName: string;
+  fileSize: number;
+  mimeType?: string;
+  resourceType?: "image" | "video" | "auto";
+  lastModified?: number;
+  fingerprint?: string;
+}
+
+export interface CompleteUploadJobResult {
+  media: MediaItem | null;
+  mediaCount: number;
+  job: UploadJob;
+  alreadyCompleted?: boolean;
+}
+
+// ------------------------------------------------------------------ Archive
+
+export interface ArchiveGrant {
+  id: string;
+  vaultId: string;
+  requestId?: string | null;
+  all: boolean;
+  archivedIds: string[];
+  allowView: boolean;
+  allowDownload: boolean;
+  startsAt: string;
+  expiresAt: string;
+  revokedAt?: string | null;
+  accessCount: number;
+  lastAccessAt?: string | null;
+}
+
+export interface ArchiveRequest {
+  id: string;
+  vaultId: string;
+  scope: { type: "all" | "selected"; archivedIds: string[] };
+  note: string;
+  status: "pending" | "approved" | "rejected" | "cancelled" | "expired";
+  decidedBy?: string | null;
+  decisionNote?: string | null;
+  decidedAt?: string | null;
+  grantId?: string | null;
+  createdAt: string;
+}
+
+export interface ArchivedMediaItem {
+  id: string;
+  vaultId: string;
+  vaultName: string | null;
+  originalMediaId: string;
+  type: "image" | "video";
+  name: string;
+  size: string;
+  sizeBytes: number;
+  date: string;
+  duration?: string | null;
+  format?: string | null;
+  resourceType: string;
+  storageAccountKey: string;
+  moveState: string;
+  moveError?: string | null;
+  deletedAt: string;
+  deletedVia?: string;
+  status: "archived" | "restored";
+  restoredAt?: string | null;
+  createdAt: string;
+}
+
+export interface ArchiveSummary {
+  count: number;
+  bytes: number;
+  oldest: string | null;
+  newest: string | null;
+  grant: ArchiveGrant | null;
+  pendingRequest: ArchiveRequest | null;
+}
+
+export interface ArchiveAccess {
+  url: string;
+  expiresAt: string;
+  style: string;
+  item?: { id: string; name: string; type: string };
+}
+
+export interface Paginated<T> {
+  items: T[];
+  pagination: { page: number; limit: number; total: number; totalPages: number; hasMore: boolean };
+}
+
+
 export const api = {
   async getVaults(ids: string[]): Promise<VaultMap> {
     if (!ids.length) return {};
@@ -398,6 +541,177 @@ export const api = {
       return true;
     });
     return { ...results[results.length - 1], media: mergedMedia };
+  },
+
+  // ------------------------------------------------------------- Upload v2
+
+  async createUploadJobs(payload: {
+    vaultId: string;
+    batchId?: string | null;
+    deviceId?: string | null;
+    deviceName?: string | null;
+    files: UploadJobCreateInput[];
+  }): Promise<UploadJob[]> {
+    const data = await request<{ jobs: UploadJob[] }>("/api/uploads/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders(payload.vaultId) },
+      body: JSON.stringify(payload),
+    });
+    return data.jobs;
+  },
+
+  async listUploadJobs(
+    vaultId: string,
+    params: { status?: string; cursor?: string; limit?: number } = {},
+  ): Promise<{ jobs: UploadJob[]; nextCursor: string | null }> {
+    const query = new URLSearchParams({ vaultId });
+    if (params.status) query.set("status", params.status);
+    if (params.cursor) query.set("cursor", params.cursor);
+    if (params.limit) query.set("limit", String(params.limit));
+    return request(`/api/uploads/jobs?${query.toString()}`, {
+      headers: authHeaders(vaultId),
+    });
+  },
+
+  async getUploadJob(vaultId: string, jobId: string): Promise<UploadJob> {
+    const data = await request<{ job: UploadJob }>(
+      `/api/uploads/jobs/${encodeURIComponent(jobId)}`,
+      { headers: authHeaders(vaultId) },
+    );
+    return data.job;
+  },
+
+  async signUploadJob(vaultId: string, jobId: string): Promise<UploadJobSignature> {
+    return request<UploadJobSignature & { success: boolean }>(
+      `/api/uploads/jobs/${encodeURIComponent(jobId)}/sign`,
+      { method: "POST", headers: authHeaders(vaultId) },
+    );
+  },
+
+  async reportUploadJobProgress(
+    vaultId: string,
+    jobId: string,
+    payload: { uploadedChunks?: number[]; bytesUploaded?: number },
+  ): Promise<UploadJob> {
+    const data = await request<{ job: UploadJob }>(
+      `/api/uploads/jobs/${encodeURIComponent(jobId)}/progress`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+        body: JSON.stringify(payload),
+      },
+    );
+    return data.job;
+  },
+
+  async completeUploadJob(vaultId: string, jobId: string): Promise<CompleteUploadJobResult> {
+    return request<CompleteUploadJobResult & { success: boolean }>(
+      `/api/uploads/jobs/${encodeURIComponent(jobId)}/complete`,
+      { method: "POST", headers: authHeaders(vaultId) },
+    );
+  },
+
+  async failUploadJob(
+    vaultId: string,
+    jobId: string,
+    payload: { code?: string; message?: string; retryable?: boolean },
+  ): Promise<UploadJob> {
+    const data = await request<{ job: UploadJob }>(
+      `/api/uploads/jobs/${encodeURIComponent(jobId)}/fail`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+        body: JSON.stringify(payload),
+      },
+    );
+    return data.job;
+  },
+
+  async reassignUploadJob(vaultId: string, jobId: string): Promise<UploadJob> {
+    const data = await request<{ job: UploadJob }>(
+      `/api/uploads/jobs/${encodeURIComponent(jobId)}/reassign`,
+      { method: "POST", headers: authHeaders(vaultId) },
+    );
+    return data.job;
+  },
+
+  async cancelUploadJob(vaultId: string, jobId: string): Promise<UploadJob> {
+    const data = await request<{ job: UploadJob }>(
+      `/api/uploads/jobs/${encodeURIComponent(jobId)}`,
+      { method: "DELETE", headers: authHeaders(vaultId) },
+    );
+    return data.job;
+  },
+
+  async reconcileUploadJobs(
+    vaultId: string,
+  ): Promise<{ checked: number; finalized: number; pending: number }> {
+    return request(`/api/uploads/jobs/reconcile`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+      body: JSON.stringify({ vaultId }),
+    });
+  },
+
+  // --------------------------------------------------------------- Archive
+
+  async getArchiveSummary(vaultId: string): Promise<ArchiveSummary> {
+    const data = await request<{ archive: ArchiveSummary }>("/api/archive/summary", {
+      headers: authHeaders(vaultId),
+    });
+    return data.archive;
+  },
+
+  async getArchiveItems(
+    vaultId: string,
+    params: { page?: number; limit?: number; search?: string; type?: string } = {},
+  ): Promise<Paginated<ArchivedMediaItem> & { grant: ArchiveGrant }> {
+    const query = new URLSearchParams();
+    if (params.page) query.set("page", String(params.page));
+    if (params.limit) query.set("limit", String(params.limit));
+    if (params.search) query.set("search", params.search);
+    if (params.type) query.set("type", params.type);
+    return request(`/api/archive/items?${query.toString()}`, {
+      headers: authHeaders(vaultId),
+    });
+  },
+
+  async getArchiveItemAccess(
+    vaultId: string,
+    archivedId: string,
+    mode: "view" | "download" = "view",
+  ): Promise<ArchiveAccess> {
+    const data = await request<{ access: ArchiveAccess }>(
+      `/api/archive/items/${encodeURIComponent(archivedId)}/access?mode=${mode}`,
+      { headers: authHeaders(vaultId) },
+    );
+    return data.access;
+  },
+
+  async listArchiveGrants(vaultId: string): Promise<ArchiveGrant[]> {
+    const data = await request<{ grants: ArchiveGrant[] }>("/api/archive/grants", {
+      headers: authHeaders(vaultId),
+    });
+    return data.grants;
+  },
+
+  async createArchiveRequest(
+    vaultId: string,
+    payload: { scope?: { type: "all" | "selected"; archivedIds: string[] }; note?: string } = {},
+  ): Promise<{ request: ArchiveRequest; existing?: boolean }> {
+    return request("/api/archive/requests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelArchiveRequest(vaultId: string, requestId: string): Promise<ArchiveRequest> {
+    const data = await request<{ request: ArchiveRequest }>(
+      `/api/archive/requests/${encodeURIComponent(requestId)}`,
+      { method: "DELETE", headers: authHeaders(vaultId) },
+    );
+    return data.request;
   },
 
   async toggleStar(vaultId: string, mediaId: string): Promise<Vault> {
