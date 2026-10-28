@@ -24,6 +24,7 @@ import { AdminLogin } from "./components/AdminLogin";
 import { ReauthDialog } from "./components/ReauthDialog";
 import { AdminButton } from "./components/AdminUI";
 import { adminApi, ReauthRequiredError } from "./adminApi";
+import { clearAdminCache } from "./adminCache";
 import {
   clearAdminSession,
   getAdminSnapshot,
@@ -126,7 +127,11 @@ export default function AdminApp() {
     async <T,>(action: () => Promise<T>): Promise<T> => {
       await promptReauth();
       try {
-        return await action();
+        const result = await action();
+        // Another panel's cached snapshot is now out of date. The caller
+        // reloads its own view, and this makes the rest refetch on next visit.
+        clearAdminCache();
+        return result;
       } catch (error) {
         if (error instanceof ReauthRequiredError) {
           await promptReauth();

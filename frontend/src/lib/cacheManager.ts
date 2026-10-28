@@ -169,12 +169,13 @@ export async function clearAdminConsoleCache(): Promise<void> {
   clearAdminCache();
 }
 
-/** Ask the active service worker to check for a new build before reloading. */
-async function updateServiceWorker(): Promise<void> {
+/** Ask for a new build and drop the registration so the old worker cannot serve it. */
+async function resetServiceWorker(): Promise<void> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
   try {
     const registration = await navigator.serviceWorker.getRegistration();
     await registration?.update();
+    await registration?.unregister();
   } catch {
     // Offline or unsupported; the reload still happens.
   }
@@ -182,9 +183,11 @@ async function updateServiceWorker(): Promise<void> {
 
 export async function hardReload(options: ClearOptions & { clear?: boolean } = {}): Promise<void> {
   if (options.clear !== false) {
-    await clearAppCache(options);
+    // This is the recovery path for a stale bundle, so the precached app shell
+    // goes too; the fresh page registers the worker and precaches again.
+    await clearAppCache({ ...options, includeAppShell: true });
   }
-  await updateServiceWorker();
+  await resetServiceWorker();
   window.location.reload();
 }
 
