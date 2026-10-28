@@ -1,5 +1,6 @@
 node_modules/
 dist/
 .env
+backend/scripts/adminVaults.json
 temp_f/
 temp_f2/

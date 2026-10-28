@@ -1,0 +1,9 @@
+{
+  "vaults": [
+    {
+      "vaultId": "VAULT-AAAA-BBBB",
+      "name": "Admin Vault",
+      "password": "@SPECIAL19"
+    }
+  ]
+}
