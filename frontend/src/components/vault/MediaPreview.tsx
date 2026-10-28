@@ -5,6 +5,7 @@ import {
   Volume2, VolumeX, Maximize2,
 } from 'lucide-react';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
+import { absoluteMediaUrl, imageUrl } from './mediaThumbs';
 import type { MediaItem } from './types';
 
 interface MediaPreviewProps {
@@ -19,16 +20,13 @@ interface MediaPreviewProps {
 }
 
 
-/** Shared Cloudinary HEIC→JPEG URL rewriter (mirrors VaultInteriorView) */
+/**
+ * Preview images are capped at 1600px and delivered as q_auto/f_auto, so a
+ * 12MP phone photo is not downloaded at full resolution just to be displayed.
+ * Signed (authenticated) URLs fall through unchanged.
+ */
 function toDisplayUrl(url: string, fileName: string): string {
-  const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-  const fullUrl = url.startsWith('http') || url.startsWith('blob:') ? url : `${apiBase}${url}`;
-  const isHeic = /\.(heic|heif)$/i.test(fileName);
-  const isCloudinary = fullUrl.includes('res.cloudinary.com');
-  if (isHeic && isCloudinary) {
-    return fullUrl.replace(/\/upload\//, '/upload/f_jpg,q_auto/');
-  }
-  return fullUrl;
+  return imageUrl(url, fileName, { width: 1600, crop: 'limit' });
 }
 
 function VaultImagePreview({ media }: { media: MediaItem }) {
@@ -73,11 +71,12 @@ function VaultImagePreview({ media }: { media: MediaItem }) {
           alt={media.name}
           className="max-h-full max-w-full object-contain"
           draggable={false}
+          decoding="async"
           onError={(e) => {
             const target = e.target as HTMLImageElement;
-            if (!target.dataset.fallback && displayUrl.includes('cloudinary')) {
+            if (!target.dataset.fallback && media.url) {
               target.dataset.fallback = '1';
-              target.src = displayUrl.replace(/\/upload\/[^/]+\//, '/upload/f_auto,q_auto/');
+              target.src = absoluteMediaUrl(media.url);
             } else {
               setError(true);
             }

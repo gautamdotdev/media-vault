@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { MediaPreview } from './MediaPreview';
+import { imageUrl, videoPosterUrl } from './mediaThumbs';
 import { SharedVaultSkeleton } from './Skeletons';
 import type { Vault, MediaItem, FilterOption, ViewMode } from './types';
 
@@ -217,24 +218,37 @@ export function SharedVaultView() {
 // to avoid heavy dependencies or complexity in the shared page
 
 function SharedVaultImage({ media }: { media: MediaItem }) {
-  const displayUrl = media.url ? toDisplayUrl(media.url, media.name) : null;
-  if (!displayUrl) return <div className="w-full h-full bg-vault-elevated animate-pulse" />;
-  return <img src={displayUrl} alt={media.name} className="w-full h-full object-cover" loading="lazy" />;
+  if (!media.url) return <div className="w-full h-full bg-vault-elevated animate-pulse" />;
+  return (
+    <img
+      src={imageUrl(media.url, media.name, { width: 640, height: 640, crop: 'fill' })}
+      alt={media.name}
+      className="w-full h-full object-cover"
+      width={640}
+      height={640}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+    />
+  );
 }
 
-function SharedVideoThumb({ media: _media }: { media: MediaItem }) {
-  // For shared view, just show a placeholder or try to extract if possible
-  // Keeping it simple for now
-  return <div className="w-full h-full flex items-center justify-center"><FileVideo size={24} className="text-vault-muted" /></div>;
-}
-
-function toDisplayUrl(url: string, fileName: string): string {
-  const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
-  const fullUrl = url.startsWith('http') || url.startsWith('blob:') ? url : `${apiBase}${url}`;
-  const isHeic = /\.(heic|heif)$/i.test(fileName);
-  const isCloudinary = fullUrl.includes('res.cloudinary.com');
-  if (isHeic && isCloudinary) {
-    return fullUrl.replace(/\/upload\//, '/upload/f_jpg,q_auto/');
+function SharedVideoThumb({ media }: { media: MediaItem }) {
+  const poster = media.url ? videoPosterUrl(media.url, 640) : null;
+  if (!poster) {
+    return <div className="w-full h-full flex items-center justify-center"><FileVideo size={24} className="text-vault-muted" /></div>;
   }
-  return fullUrl;
+  return (
+    <img
+      src={poster}
+      alt={media.name}
+      className="w-full h-full object-cover"
+      width={640}
+      height={640}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={(event) => { (event.target as HTMLImageElement).style.display = 'none'; }}
+    />
+  );
 }
