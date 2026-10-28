@@ -9,6 +9,8 @@ import { deviceProfile } from "./deviceProfile";
 const queue = new PQueue({ concurrency: deviceProfile.thumbnailConcurrency });
 
 const THUMB_SIZE = 128;
+/** Decode target before cropping; keeps a 12MP photo from filling memory. */
+const DECODE_MAX = THUMB_SIZE * 3;
 
 function canvasThumb(source: CanvasImageSource, width: number, height: number): string | null {
   try {
@@ -28,7 +30,26 @@ function canvasThumb(source: CanvasImageSource, width: number, height: number): 
   }
 }
 
-function imageThumbnail(file: File): Promise<string | null> {
+/**
+ * Decode straight to a small bitmap when the browser supports it. `new Image()`
+ * decodes the full-resolution file on the main thread, which is what made
+ * selecting 50 photos stall the tab.
+ */
+async function imageThumbnail(file: File): Promise<string | null> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file, {
+        resizeWidth: DECODE_MAX,
+        resizeQuality: "low",
+      });
+      const thumb = canvasThumb(bitmap, bitmap.width, bitmap.height);
+      bitmap.close?.();
+      if (thumb) return thumb;
+    } catch {
+      // Fall through to the <img> path (Safari/older engines).
+    }
+  }
+
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const image = new Image();

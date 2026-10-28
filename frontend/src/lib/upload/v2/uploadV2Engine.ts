@@ -23,6 +23,8 @@ const SIGNATURE_REFRESH_AFTER_MS = 50 * 60 * 1000;
 
 const imageQueue = new PQueue({ concurrency: deviceProfile.imageConcurrency });
 const videoQueue = new PQueue({ concurrency: deviceProfile.videoConcurrency });
+/** Image compression is CPU-bound, so it gets its own small queue. */
+const prepareQueue = new PQueue({ concurrency: 2 });
 
 export interface UploadV2Options {
   vaultId: string;
@@ -619,12 +621,24 @@ export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2R
     }
 
     // Compress images before asking the server for a job, so the job records
-    // the size that will actually be uploaded.
-    const prepared: Entry[] = [];
-    for (const entry of entries) {
-      assertNotAborted(signal);
-      const file = await prepareFile(entry.file);
-      prepared.push({ ...entry, file });
+    // the size that will actually be uploaded. Two at a time keeps the CPU busy
+    // without freezing the tab, and results are written by index so the server
+    // still receives the files in the order the user picked them.
+    const prepared = new Array<Entry>(entries.length);
+    try {
+      await Promise.all(
+        entries.map((entry, index) =>
+          prepareQueue.add(async () => {
+            assertNotAborted(signal);
+            const file = await prepareFile(entry.file);
+            assertNotAborted(signal);
+            prepared[index] = { ...entry, file };
+          }),
+        ),
+      );
+    } catch (error) {
+      prepareQueue.clear();
+      throw error;
     }
 
     const batchId = uuid();
