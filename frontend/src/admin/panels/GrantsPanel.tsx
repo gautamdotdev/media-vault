@@ -24,6 +24,7 @@ export function GrantsPanel() {
   const [vaultId, setVaultId] = useState("");
 
   const { data, loading, error, reload } = useAdminData(
+    "grants",
     () =>
       adminApi.listGrants({
         page,

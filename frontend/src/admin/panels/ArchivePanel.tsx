@@ -39,6 +39,7 @@ export function ArchivePanel() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const { data, loading, error, reload } = useAdminData(
+    "archive",
     () =>
       adminApi.listArchive({
         page,

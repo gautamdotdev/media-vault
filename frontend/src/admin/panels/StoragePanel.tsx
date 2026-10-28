@@ -63,6 +63,7 @@ interface EditAccountForm {
 export function StoragePanel() {
   const { runDestructive, notify } = useAdminConsole();
   const { data, loading, error, reload, setError } = useAdminData(
+    "storage",
     async () => {
       const [storage, migrations] = await Promise.all([
         adminApi.getStorage(),

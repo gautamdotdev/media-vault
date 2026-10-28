@@ -43,6 +43,7 @@ export function VaultsPanel() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const { data, loading, error, reload } = useAdminData(
+    "vaults",
     async () => {
       const [list, storage] = await Promise.all([
         adminApi.listVaults({ page, limit: 25, search: query, status }),
@@ -54,6 +55,7 @@ export function VaultsPanel() {
   );
 
   const detail = useAdminData(
+    "vault-detail",
     async () => (selectedId ? adminApi.getVault(selectedId) : null),
     [selectedId],
   );

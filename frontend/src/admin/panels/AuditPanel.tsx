@@ -19,6 +19,7 @@ export function AuditPanel() {
   const [adminVaultId, setAdminVaultId] = useState("");
 
   const { data, loading, error, reload } = useAdminData(
+    "audit",
     () =>
       adminApi.getAudit({
         page,

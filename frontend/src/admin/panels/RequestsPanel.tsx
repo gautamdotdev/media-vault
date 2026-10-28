@@ -26,6 +26,7 @@ export function RequestsPanel() {
   const [vaultId, setVaultId] = useState("");
 
   const { data, loading, error, reload } = useAdminData(
+    "requests",
     () =>
       adminApi.listRequests({
         page,

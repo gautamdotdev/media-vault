@@ -16,7 +16,7 @@ import {
 
 export function DatabasePanel() {
   const { runDestructive, notify } = useAdminConsole();
-  const { data, loading, error, reload } = useAdminData(() => adminApi.getDbStats(), []);
+  const { data, loading, error, reload } = useAdminData("database", () => adminApi.getDbStats(), [], { ttl: 5 * 60_000 });
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [cleanupResult, setCleanupResult] = useState<Record<string, number> | null>(null);

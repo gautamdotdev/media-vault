@@ -7,6 +7,8 @@
  * cache. A full page refresh therefore destroys the session by design.
  */
 
+import { clearAdminCache } from "./adminCache";
+
 export interface AdminIdentity {
   vaultId: string;
   name: string;
@@ -81,6 +83,7 @@ export function setAdminSession(input: AdminSessionInput): void {
 
 export function clearAdminSession(options: { evictCaches?: boolean } = {}): void {
   snapshot = EMPTY_SESSION;
+  clearAdminCache();
   emit();
   if (options.evictCaches !== false) {
     void evictAdminCaches();

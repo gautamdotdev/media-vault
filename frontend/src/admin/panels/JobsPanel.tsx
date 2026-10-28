@@ -31,6 +31,7 @@ export function JobsPanel() {
   const [sweepResult, setSweepResult] = useState<string | null>(null);
 
   const { data, loading, error, reload } = useAdminData(
+    "jobs",
     () =>
       adminApi.listJobs({
         page,

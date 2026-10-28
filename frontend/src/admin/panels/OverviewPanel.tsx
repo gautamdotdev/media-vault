@@ -26,6 +26,7 @@ import {
 export function OverviewPanel() {
   const [refreshing, setRefreshing] = useState(false);
   const { data, loading, error, reload } = useAdminData(
+    "overview",
     async () => {
       const [overview, health] = await Promise.all([
         adminApi.getOverview(),
