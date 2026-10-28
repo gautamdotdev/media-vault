@@ -2,6 +2,7 @@ import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { NetworkStatusProvider } from '@/components/NetworkStatusProvider'
+import './pwa'
 import './index.css'
 
 const App = lazy(() => import('./App.tsx'))
