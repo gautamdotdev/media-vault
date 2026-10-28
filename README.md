@@ -112,6 +112,14 @@ frontend host, `mediavault-cyan.vercel.app`.
 Optional: `ADMIN_VAULT_IDS`, `STORAGE_ENCRYPTION_KEY`, `CRON_SECRET`, and the timeout or
 feature-flag overrides above.
 
+The frontend project needs `VITE_API_BASE_URL=https://media-vault-backend.vercel.app`
+(origin only — no `/api` suffix) and `VITE_UPLOAD_V2=true`.
+
+> Deploy the backend and frontend together. Upload signatures no longer include a
+> separate `folder` parameter (the vault folder is part of `public_id`); an old cached
+> frontend bundle would keep sending the removed field. After deploying, reload the PWA
+> once so its service worker picks up the new build.
+
 ### Vercel Cron
 
 Serverless instances do not run background timers. Add a Cron Job in the backend
