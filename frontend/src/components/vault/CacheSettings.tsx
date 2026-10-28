@@ -27,8 +27,14 @@ export function CacheSettings() {
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let cancelled = false;
+    void getCacheReport().then((next) => {
+      if (!cancelled) setReport(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const clear = async () => {
     setBusy('clear');

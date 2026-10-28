@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { MediaPreview } from './MediaPreview';
-import { imageUrl, videoPosterUrl } from './mediaThumbs';
+import { imageUrl, videoPosterUrl } from './mediaUrls';
 import { SharedVaultSkeleton } from './Skeletons';
 import type { Vault, MediaItem, FilterOption, ViewMode } from './types';
 

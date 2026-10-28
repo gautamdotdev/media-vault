@@ -5,7 +5,7 @@ import {
   Volume2, VolumeX, Maximize2,
 } from 'lucide-react';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
-import { absoluteMediaUrl, imageUrl } from './mediaThumbs';
+import { absoluteMediaUrl, imageUrl } from './mediaUrls';
 import type { MediaItem } from './types';
 
 interface MediaPreviewProps {

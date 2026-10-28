@@ -31,11 +31,28 @@ export function SettingsPanel() {
     setConsoleCache(getAdminCacheStats());
   }, []);
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const [now, setNow] = useState(() => Date.now());
 
-  const remaining = session.expiresAt ? Date.parse(session.expiresAt) - Date.now() : null;
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([getCacheReport(), Promise.resolve(getAdminCacheStats())]).then(
+      ([nextReport, nextStats]) => {
+        if (cancelled) return;
+        setReport(nextReport);
+        setConsoleCache(nextStats);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const remaining = session.expiresAt ? Date.parse(session.expiresAt) - now : null;
 
   const clearConsole = async () => {
     setBusy("console");
