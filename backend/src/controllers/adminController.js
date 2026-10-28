@@ -73,6 +73,7 @@ function serializeAdminVault(vault, archived = null) {
     createdAt: vault.createdAt,
     updatedAt: vault.updatedAt,
     status: vault.status || "active",
+    isAdmin: Boolean(vault.isAdmin),
     destroyedAt: vault.destroyedAt || null,
     destroyedReason: vault.destroyedReason || null,
     shareEnabled: Boolean(vault.shareEnabled),

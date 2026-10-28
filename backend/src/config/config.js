@@ -100,7 +100,9 @@ export const env = {
 export const features = {
   uploadJobs: booleanFromEnv("FEATURE_UPLOAD_JOBS", true),
   archive: booleanFromEnv("FEATURE_ARCHIVE", true),
-  admin: adminVaultIds.length > 0 && booleanFromEnv("FEATURE_ADMIN", true),
+  // Admins are authorized per vault (env list or Vault.isAdmin), so the
+  // feature itself no longer depends on ADMIN_VAULT_IDS being populated.
+  admin: booleanFromEnv("FEATURE_ADMIN", true),
 };
 
 export const isConfigValid = configProblems.length === 0;

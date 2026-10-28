@@ -15,17 +15,27 @@ const adminKey = new TextEncoder().encode(
   crypto.createHash("sha256").update(`${env.sessionSecret}:admin:v1`).digest("hex"),
 );
 
-export function isAdminVault(vaultId) {
-  return Boolean(vaultId) && env.adminVaultIds.includes(String(vaultId));
+/**
+ * An admin is either listed in ADMIN_VAULT_IDS or flagged `isAdmin` in the
+ * database. The database path is asynchronous because it is read per request;
+ * this keeps a demoted vault from keeping its existing admin session alive.
+ */
+export async function isAdminVault(vaultId) {
+  if (!vaultId) return false;
+  const id = String(vaultId);
+  if (env.adminVaultIds.includes(id)) return true;
+  return Boolean(
+    await Vault.exists({ vaultId: id, isAdmin: true, destroyedAt: null }),
+  );
 }
 
 export function assertAdminFeature() {
   if (!features.admin) throw featureNotConfigured("The admin console");
 }
 
-export function assertAdminVault(vaultId) {
+export async function assertAdminVault(vaultId) {
   assertAdminFeature();
-  if (!isAdminVault(vaultId)) {
+  if (!(await isAdminVault(vaultId))) {
     throw new AppError("This vault is not an administrator", 403, "NOT_ADMIN");
   }
 }
@@ -58,7 +68,7 @@ export async function createAdminSession(
   vault,
   { ip = null, userAgent = null, absoluteExpiresAt: absoluteOverride = null } = {},
 ) {
-  assertAdminVault(vault.vaultId);
+  await assertAdminVault(vault.vaultId);
   const now = Date.now();
   const jti = uuid();
   const absoluteExpiresAt = absoluteOverride || absoluteExpiryFrom(now);
@@ -105,7 +115,11 @@ export async function verifyAdminSession(token, { touch = true } = {}) {
     );
   }
 
-  if (payload.purpose !== "admin" || !payload.jti || !isAdminVault(payload.vaultId)) {
+  if (
+    payload.purpose !== "admin" ||
+    !payload.jti ||
+    !(await isAdminVault(payload.vaultId))
+  ) {
     throw new AppError("Invalid admin session", 401, "ADMIN_TOKEN_INVALID");
   }
 
@@ -163,7 +177,7 @@ export async function revokeAllAdminSessions(vaultId) {
 }
 
 export async function createReauthToken(vaultId) {
-  assertAdminVault(vaultId);
+  await assertAdminVault(vaultId);
   const now = Math.floor(Date.now() / 1000);
   return new SignJWT({ vaultId, purpose: "admin-reauth" })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })

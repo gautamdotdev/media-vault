@@ -19,7 +19,7 @@ import { recordAdminAudit } from "../services/adminAuditService.js";
 export const login = asyncHandler(async (req, res) => {
   assertAdminFeature();
   const { vaultId, password } = req.body;
-  assertAdminVault(vaultId);
+  await assertAdminVault(vaultId);
 
   const vault = await getAdminVault(vaultId);
   const { valid, needsRehash } = await verifyPassword(password, vault.password);
