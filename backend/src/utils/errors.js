@@ -37,12 +37,37 @@ export const storageFull = () =>
 const RETRYABLE_CLOUDINARY_CODES = new Set([408, 420, 429, 499, 500, 502, 503, 504]);
 
 /**
+ * Cloudinary's Node SDK rejects with a wrapper object shaped like
+ * `{ request_options, query_params, error: { message, http_code } }` — there is
+ * no top-level `message` or `http_code`. Unwrap it first, otherwise a plain 404
+ * looks like `status 0 / unknown error` and gets misclassified as a retryable
+ * TRANSIENT failure (which surfaces as an endless ASSET_NOT_READY 409).
+ */
+function cloudinaryErrorFields(error) {
+  const nested =
+    error && typeof error === "object" && error.error && typeof error.error === "object"
+      ? error.error
+      : null;
+  const status = Number(
+    nested?.http_code ||
+      nested?.statusCode ||
+      nested?.status ||
+      error?.http_code ||
+      error?.statusCode ||
+      error?.status ||
+      0,
+  );
+  const message = String(nested?.message || error?.message || error?.reason || "");
+  return { status, message };
+}
+
+/**
  * Normalize a Cloudinary SDK error into one of:
  * RATE_LIMITED | QUOTA_EXCEEDED | AUTH_FAILED | NOT_FOUND | TRANSIENT | FATAL
  */
 export function classifyCloudinaryError(error) {
-  const status = Number(error?.http_code || error?.statusCode || error?.status || 0);
-  const message = String(error?.message || "").toLowerCase();
+  const { status, message: rawMessage } = cloudinaryErrorFields(error);
+  const message = rawMessage.toLowerCase();
 
   if (status === 401 || status === 403 || /invalid.*(api|signature|credential)/.test(message)) {
     return { code: "AUTH_FAILED", retryable: false, status };

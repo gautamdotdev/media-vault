@@ -104,8 +104,12 @@ async function call(label, fn) {
   } catch (error) {
     if (error instanceof AppError) throw error;
     const classified = classifyCloudinaryError(error);
+    const detail =
+      (error && typeof error === "object" && error.error && error.error.message) ||
+      error?.message ||
+      "unknown error";
     throw new AppError(
-      `Cloudinary ${label} failed: ${error?.message || "unknown error"}`,
+      `Cloudinary ${label} failed: ${detail}`,
       classified.status >= 400 && classified.status < 600 ? classified.status : 502,
       classified.code,
       { retryable: classified.retryable },
