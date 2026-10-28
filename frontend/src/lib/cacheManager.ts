@@ -137,6 +137,9 @@ export async function clearAppCache(options: ClearOptions = {}): Promise<ClearRe
       queryClient.clear();
       const { db } = await import("./db");
       await db.setSetting("query-cache-v1", []);
+      // Let the next visit refresh vault snapshots instead of trusting the
+      // previous sync timestamps.
+      await db.setSetting("vault-sync-v1", null);
       queryCacheCleared = true;
     } catch {
       // IndexedDB may be unavailable; memory cache is still cleared above.

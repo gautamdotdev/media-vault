@@ -145,6 +145,7 @@ export async function syncVaultFromServer(vaultId: string): Promise<Vault | null
   try {
     const vault = await api.getVaultBySession(vaultId);
     await db.saveVault(vault);
+    await markVaultSynced(vaultId);
     return vault;
   } catch (error) {
     console.error(`Failed to sync vault ${vaultId}:`, error);
@@ -152,10 +153,58 @@ export async function syncVaultFromServer(vaultId: string): Promise<Vault | null
   }
 }
 
-export async function syncAllVaultsFromServer(vaultIds: string[]): Promise<Vault[]> {
+/**
+ * Every app load used to fetch each known vault, so a user with five vaults
+ * paid five round-trips before the home screen settled. Vault snapshots are
+ * already persisted in IndexedDB, so only refresh the ones whose copy is
+ * older than the TTL (or missing); the manual refresh in a vault still syncs
+ * immediately.
+ */
+export const VAULT_SYNC_TTL_MS = 5 * 60 * 1000;
+const VAULT_SYNC_STATE_KEY = "vault-sync-v1";
+
+let syncState: Record<string, number> | null = null;
+let syncStateLoading: Promise<Record<string, number>> | null = null;
+
+async function readSyncState(): Promise<Record<string, number>> {
+  if (syncState) return syncState;
+  if (!syncStateLoading) {
+    syncStateLoading = db
+      .getSetting(VAULT_SYNC_STATE_KEY)
+      .then((stored) => {
+        syncState =
+          stored && typeof stored === "object" ? (stored as Record<string, number>) : {};
+        return syncState;
+      })
+      .finally(() => {
+        syncStateLoading = null;
+      });
+  }
+  return syncStateLoading;
+}
+
+async function markVaultSynced(vaultId: string): Promise<void> {
+  const state = await readSyncState();
+  state[vaultId] = Date.now();
+  try {
+    await db.setSetting(VAULT_SYNC_STATE_KEY, state);
+  } catch {
+    // The timestamp only saves a request next time; failing to store it is fine.
+  }
+}
+
+export async function syncAllVaultsFromServer(
+  vaultIds: string[],
+  options: { maxAgeMs?: number } = {},
+): Promise<Vault[]> {
+  const maxAge = options.maxAgeMs ?? VAULT_SYNC_TTL_MS;
+  const state = await readSyncState();
   const results: Vault[] = [];
 
   for (const id of vaultIds) {
+    if (!getSession(id)) continue;
+    const age = Date.now() - (state[id] ?? 0);
+    if (age < maxAge) continue;
     const vault = await syncVaultFromServer(id);
     if (vault) results.push(vault);
   }
