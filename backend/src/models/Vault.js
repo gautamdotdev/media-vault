@@ -42,6 +42,10 @@ const vaultSchema = new mongoose.Schema(
       enum: ["active", "pending"],
       default: "active",
     },
+    // Grants access to the /admin console. The ADMIN_VAULT_IDS env list still
+    // works, but this flag lets the admin-vault seed script manage admins in
+    // the database without a redeploy.
+    isAdmin: { type: Boolean, default: false },
     pendingExpiresAt: { type: Date, default: null },
     security: {
       biometricRequired: { type: Boolean, default: false },
