@@ -45,6 +45,7 @@ backend/                Express API
   src/services/         storage router/accounts/migrations, upload jobs, archive,
                         sweeper, admin auth/audit, DB stats, crypto, Cloudinary client
   src/middleware/       auth, admin auth, validation, rate limits, errors
+  scripts/              admin vault seed, legacy asset repair, maintenance tools
 frontend/               React PWA
   src/admin/            memory-only admin console
   src/components/vault/ vault UI (upload, archive, toolbar, grid, share, settings...)
@@ -74,8 +75,8 @@ Optional v2 variables (none are required; missing values disable only the relate
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ADMIN_VAULT_IDS` | empty | Comma-separated vault IDs allowed to use `/admin`. Empty disables admin. |
-| `FEATURE_UPLOAD_JOBS` / `FEATURE_ARCHIVE` / `FEATURE_ADMIN` | `true` | Feature flags. Admin also needs `ADMIN_VAULT_IDS`. |
+| `ADMIN_VAULT_IDS` | empty | Comma-separated vault IDs allowed to use `/admin`. Vaults with `isAdmin=true` in MongoDB are authorized too, so this list is only a bootstrap/fallback. |
+| `FEATURE_UPLOAD_JOBS` / `FEATURE_ARCHIVE` / `FEATURE_ADMIN` | `true` | Feature flags. Admin no longer depends on `ADMIN_VAULT_IDS` being non-empty. |
 | `STORAGE_ENCRYPTION_KEY` | empty | 32-byte base64 key for DB Cloudinary secrets (`openssl rand -base64 32`). Required to add accounts. |
 | `STORAGE_ENCRYPTION_KEY_PREVIOUS` | empty | Decrypt-only previous key during rotation. |
 | `ADMIN_SESSION_IDLE_MINUTES` / `ADMIN_SESSION_MAX_HOURS` | `20` / `8` | Admin idle and absolute session lifetimes. |
@@ -111,6 +112,13 @@ frontend host, `mediavault-cyan.vercel.app`.
 
 Optional: `ADMIN_VAULT_IDS`, `STORAGE_ENCRYPTION_KEY`, `CRON_SECRET`, and the timeout or
 feature-flag overrides above.
+
+Keep local and Vercel values in sync key-for-key so behaviour cannot drift: only
+`FRONTEND_URL` and `WEBAUTHN_RP_ID` change (`http://localhost:5173` / `localhost` locally,
+`https://mediavault-cyan.vercel.app` / `mediavault-cyan.vercel.app` in production). Every
+other value can be copied verbatim from `backend/.env`, including a freshly generated
+`STORAGE_ENCRYPTION_KEY` — generate it once and use the same key in both places, otherwise
+storage accounts saved in MongoDB cannot be decrypted.
 
 The frontend project needs `VITE_API_BASE_URL=https://media-vault-backend.vercel.app`
 (origin only — no `/api` suffix) and `VITE_UPLOAD_V2=true`.
@@ -167,17 +175,44 @@ error, that rewrite has been reintroduced.
 
 ## Admin console
 
-1. Set `ADMIN_VAULT_IDS` to one or more existing vault IDs and restart/redeploy.
-2. Open `/admin` and sign in with that vault's ID and password.
-3. The admin token is held only in JavaScript memory. Refreshing the page logs you out
+Administrators are vaults, not separate accounts. A vault becomes an admin when either:
+
+1. its ID is listed in `ADMIN_VAULT_IDS`, or
+2. its `isAdmin` flag is `true` in MongoDB.
+
+The second option needs no redeploy, so prefer it in production. The seed script manages it:
+
+```bash
+cd backend
+
+# One-time: create the gitignored credential list from the template
+node scripts/seedAdminVaults.js --init
+# edit scripts/adminVaults.json (vaultId, name, password)
+
+npm run admin:vaults:list     # show IDs, passwords and current DB state
+npm run admin:vaults          # create or update every listed vault as an admin
+npm run admin:vaults -- --dry-run
+npm run admin:vaults -- --revoke VAULT-AAAA-BBBB
+```
+
+Passwords are hashed with bcrypt before they reach MongoDB — the database never stores
+plaintext. `scripts/adminVaults.json` is gitignored and is the only place the plaintext
+lives; `scripts/adminVaults.example.json` documents the format. Re-running the script is
+idempotent, re-hashes a rotated password, promotes an existing vault, and clears any
+login lockout.
+
+Then:
+
+1. Open `/admin` and sign in with that vault's ID and password.
+2. The admin token is held only in JavaScript memory. Refreshing the page logs you out
    by design. The server records a revocable `AdminSession`; idle and absolute timeouts
    apply, and the client rotates the session before the idle expiry.
-4. Destructive actions (storage account changes, migrations, vault pin/destroy, archive
+3. Destructive actions (storage account changes, migrations, vault pin/destroy, archive
    restore, request decisions, grant revocation, cleanup) ask for the password again and
    use a 60-second re-auth token.
-5. Add extra Cloudinary accounts only after setting `STORAGE_ENCRYPTION_KEY`. The env
+4. Add extra Cloudinary accounts only after setting `STORAGE_ENCRYPTION_KEY`. The env
    account remains `default` and can never be removed or disabled.
-6. `ADMIN_REQUIRE_BIOMETRIC` is accepted but **not enforced** in 2.0.0.
+5. `ADMIN_REQUIRE_BIOMETRIC` is accepted but **not enforced** in 2.0.0.
 
 ## Archive and restore
 
@@ -209,8 +244,15 @@ Keep the ports consistent: `backend/.env` must contain `PORT=5000` and
 frontend points at another port or another project, requests return
 `API endpoint not found` even though the backend is healthy.
 
-For local admin testing, set `ADMIN_VAULT_IDS` to a vault you can unlock and open
+For local admin testing, either add a vault ID to `ADMIN_VAULT_IDS` or run
+`npm run admin:vaults` to flag one in the database, then open
 `http://localhost:5173/admin`.
+
+If an upload fails with `Invalid Signature ... folder=undefined`, the browser is running
+a cached PWA bundle from before the signature fix. Open DevTools → Application → Service
+Workers → Unregister, then Storage → Clear site data, and hard-reload twice. Current
+builds reload themselves when a new service worker takes over, so this only affects
+clients installed before that change.
 
 ## Docker
 
