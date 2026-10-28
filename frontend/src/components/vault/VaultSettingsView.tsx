@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ChevronRight,
   Download,
+  HardDriveDownload,
   Loader2,
   Save,
   ShieldAlert,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useToast } from './Toast';
 import { ExportButton } from './ExportButton';
+import { CacheSettings } from './CacheSettings';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DangerConfirmDialog } from './DangerConfirmDialog';
 import { SecuritySettings } from './SecuritySettings';
@@ -227,6 +229,14 @@ export function VaultSettingsView({
             <p className="mt-2 text-[10px] leading-relaxed text-vault-muted">
               Exports are recorded in the activity log.
             </p>
+          </Section>
+
+          <Section
+            icon={<HardDriveDownload size={15} />}
+            title="App & cache"
+            description="Refresh the installed app or clear cached thumbnails and old build files."
+          >
+            <CacheSettings />
           </Section>
 
           <Section
