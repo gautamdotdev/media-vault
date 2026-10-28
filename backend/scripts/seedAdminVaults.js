@@ -210,8 +210,11 @@ async function seed(entries, { dryRun }) {
       continue;
     }
 
-    const passwordMatches = (await verifyPassword(entry.password, vault.password)).valid;
-    const needsWrite = !passwordMatches || !vault.isAdmin || Boolean(vault.security?.lockedUntil);
+    const check = await verifyPassword(entry.password, vault.password);
+    const passwordMatches = check.valid;
+    // A legacy plaintext password also "matches" but must be upgraded.
+    const needsHash = !passwordMatches || check.needsRehash;
+    const needsWrite = needsHash || !vault.isAdmin || Boolean(vault.security?.lockedUntil);
 
     if (!needsWrite) {
       console.log(`ok     ${entry.vaultId}  already an admin, password unchanged`);
@@ -221,6 +224,7 @@ async function seed(entries, { dryRun }) {
 
     const changes = [];
     if (!passwordMatches) changes.push("password");
+    else if (check.needsRehash) changes.push("rehash plaintext password");
     if (!vault.isAdmin) changes.push("isAdmin");
     if (vault.security?.lockedUntil) changes.push("unlock");
 
@@ -230,7 +234,7 @@ async function seed(entries, { dryRun }) {
       continue;
     }
 
-    if (!passwordMatches) vault.password = await hashPassword(entry.password);
+    if (needsHash) vault.password = await hashPassword(entry.password);
     vault.isAdmin = true;
     vault.security.failedAttempts = 0;
     vault.security.lockedUntil = null;
