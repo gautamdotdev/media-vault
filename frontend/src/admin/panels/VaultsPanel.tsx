@@ -138,7 +138,7 @@ export function VaultsPanel() {
 
       <AdminCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-vault-border p-3">
-          <div className="relative min-w-[180px] flex-1">
+          <div className="relative w-full min-w-0 sm:min-w-[180px] sm:flex-1">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-vault-muted" />
             <AdminInput
               value={search}
@@ -153,7 +153,7 @@ export function VaultsPanel() {
               setPage(1);
               setStatus(event.target.value as typeof status);
             }}
-            className="w-auto"
+            className="w-full sm:w-auto"
           >
             <option value="all">All vaults</option>
             <option value="active">Active</option>
@@ -166,8 +166,52 @@ export function VaultsPanel() {
         ) : vaults.length === 0 ? (
           <AdminEmpty>No vaults match this filter.</AdminEmpty>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-left text-[11px]">
+          <>
+            <div className="divide-y divide-vault-border md:hidden">
+              {vaults.map((vault) => (
+                <button
+                  key={vault.vaultId}
+                  type="button"
+                  onClick={() => selectVault(vault.vaultId)}
+                  className={`block w-full px-3 py-3 text-left transition-colors ${
+                    selectedId === vault.vaultId ? "bg-vault-elevated/60" : "hover:bg-vault-elevated/40"
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-vault-text">
+                        {vault.name || "(unnamed)"}
+                      </p>
+                      <p className="truncate font-mono text-[10px] text-vault-muted">{vault.vaultId}</p>
+                    </div>
+                    <AdminBadge tone={vault.destroyedAt ? "danger" : statusTone("active")}>
+                      {vault.destroyedAt ? "destroyed" : "active"}
+                    </AdminBadge>
+                    <ChevronRight
+                      size={15}
+                      className={`mt-0.5 flex-shrink-0 text-vault-muted transition-transform ${
+                        selectedId === vault.vaultId ? "rotate-90" : ""
+                      }`}
+                    />
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-vault-muted">
+                    <span>
+                      {vault.mediaCount} media · {formatBytes(vault.mediaBytes)}
+                    </span>
+                    <span>
+                      {vault.archivedCount} archived · {formatBytes(vault.archivedBytes)}
+                    </span>
+                    <span>{vault.storagePin || vault.storageAccountKey || "auto"}</span>
+                    <span>{formatDate(vault.createdAt)}</span>
+                    {vault.shareEnabled && <span className="text-vault-warning">shared</span>}
+                    {vault.biometricRequired && <span>biometric</span>}
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[860px] text-left text-[11px]">
               <thead className="border-b border-vault-border text-[10px] uppercase tracking-wider text-vault-muted">
                 <tr>
                   <th className="px-3 py-2 font-medium">Vault</th>
@@ -233,6 +277,7 @@ export function VaultsPanel() {
               </tbody>
             </table>
           </div>
+          </>
         )}
         <AdminPagination pagination={data?.pagination ?? null} onPage={setPage} disabled={loading} />
       </AdminCard>

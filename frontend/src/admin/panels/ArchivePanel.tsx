@@ -184,8 +184,77 @@ export function ArchivePanel() {
         ) : items.length === 0 ? (
           <AdminEmpty>No archived items match this filter.</AdminEmpty>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-[11px]">
+          <>
+            <div className="divide-y divide-vault-border md:hidden">
+              {items.map((item) => (
+                <div key={item.id} className="px-3 py-3">
+                  <div className="flex items-start gap-2">
+                    <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center bg-vault-elevated text-vault-muted">
+                      {item.type === "video" ? <FileVideo size={14} /> : <FileImage size={14} />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-vault-text">{item.name}</p>
+                      <p className="truncate font-mono text-[10px] text-vault-muted">
+                        {item.vaultName || item.vaultId} · {shortId(item.id)}
+                      </p>
+                    </div>
+                    <AdminBadge tone={statusTone(item.status)}>{item.status}</AdminBadge>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-vault-muted">
+                    <span>{item.size || formatBytes(item.sizeBytes)}</span>
+                    <span className="inline-flex items-center gap-1">
+                      <AdminBadge tone={statusTone(item.moveState)}>{item.moveState}</AdminBadge>
+                    </span>
+                    <span>{item.storageAccountKey}</span>
+                    <span>{formatDate(item.deletedAt)}</span>
+                  </div>
+                  {item.moveError && (
+                    <p className="mt-1 text-[10px] leading-relaxed text-vault-danger">{item.moveError}</p>
+                  )}
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <AdminButton
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy === `open-${item.id}`}
+                      onClick={() => void openItem(item, "view")}
+                    >
+                      {busy === `open-${item.id}` ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Eye size={12} />
+                      )}
+                      View
+                    </AdminButton>
+                    <AdminButton
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy === `open-${item.id}`}
+                      onClick={() => void openItem(item, "download")}
+                    >
+                      <Download size={12} /> Download
+                    </AdminButton>
+                    {item.status === "archived" && (
+                      <AdminButton
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy === `restore-${item.id}`}
+                        onClick={() => void restore(item)}
+                      >
+                        {busy === `restore-${item.id}` ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <RotateCcw size={12} />
+                        )}
+                        Restore
+                      </AdminButton>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[900px] text-left text-[11px]">
               <thead className="border-b border-vault-border text-[10px] uppercase tracking-wider text-vault-muted">
                 <tr>
                   <th className="px-3 py-2 font-medium">Item</th>
@@ -280,6 +349,7 @@ export function ArchivePanel() {
               </tbody>
             </table>
           </div>
+          </>
         )}
         <AdminPagination pagination={data?.pagination ?? null} onPage={setPage} disabled={loading} />
       </AdminCard>

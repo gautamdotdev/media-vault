@@ -10,7 +10,8 @@ import { cn } from "@/lib/utils";
 import type { AdminPagination as AdminPaginationShape } from "../adminApi";
 
 export const adminInputClass =
-  "w-full border border-vault-border bg-vault-bg px-3 py-2 text-sm text-vault-text outline-none transition-colors placeholder:text-vault-muted/50 focus:border-vault-muted disabled:opacity-50";
+  // text-base on phones keeps iOS from zooming into a focused input.
+  "w-full min-h-10 border border-vault-border bg-vault-bg px-3 py-2 text-base text-vault-text outline-none transition-colors placeholder:text-vault-muted/50 focus:border-vault-muted disabled:opacity-50 sm:min-h-9 sm:text-sm";
 
 export const adminSelectClass = cn(adminInputClass, "appearance-none pr-8");
 
@@ -28,8 +29,9 @@ const buttonVariants: Record<ButtonVariant, string> = {
 };
 
 const buttonSizes: Record<ButtonSize, string> = {
-  sm: "h-7 px-2.5 text-[11px] gap-1.5",
-  md: "h-9 px-3.5 text-xs gap-2",
+  // 36px/40px touch targets on phones, denser on desktop.
+  sm: "h-9 px-3 text-[11px] gap-1.5 sm:h-7 sm:px-2.5",
+  md: "h-10 px-4 text-xs gap-2 sm:h-9 sm:px-3.5",
 };
 
 export function AdminButton({
@@ -116,7 +118,7 @@ export function AdminCard({
   return (
     <section className={cn("border border-vault-border bg-vault-surface", className)}>
       {(title || actions) && (
-        <div className="flex flex-wrap items-start gap-3 border-b border-vault-border px-4 py-3">
+        <div className="flex flex-wrap items-start gap-2 border-b border-vault-border px-3 py-3 sm:gap-3 sm:px-4">
           <div className="min-w-0 flex-1">
             {title && <h2 className="text-xs font-semibold text-vault-text">{title}</h2>}
             {description && (
@@ -126,7 +128,7 @@ export function AdminCard({
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
-      <div className={cn("p-4", bodyClassName)}>{children}</div>
+      <div className={cn("p-3 sm:p-4", bodyClassName)}>{children}</div>
     </section>
   );
 }
@@ -151,9 +153,9 @@ export function AdminStat({
           ? "text-vault-danger"
           : "text-vault-text";
   return (
-    <div className="border border-vault-border bg-vault-surface p-3">
+    <div className="border border-vault-border bg-vault-surface p-2.5 sm:p-3">
       <p className="text-[10px] uppercase tracking-wider text-vault-muted">{label}</p>
-      <p className={cn("mt-1.5 text-lg font-semibold leading-none", toneClass)}>{value}</p>
+      <p className={cn("mt-1.5 text-base font-semibold leading-none sm:text-lg", toneClass)}>{value}</p>
       {sub && <p className="mt-1.5 text-[10px] leading-relaxed text-vault-muted">{sub}</p>}
     </div>
   );
@@ -236,14 +238,14 @@ export function AdminPagination({
 }) {
   if (!pagination || pagination.totalPages <= 1) return null;
   return (
-    <div className="flex items-center justify-between border-t border-vault-border px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-1 border-t border-vault-border px-2 py-2 sm:px-4 sm:py-3">
       <AdminButton
         size="sm"
         variant="ghost"
         onClick={() => onPage(Math.max(1, pagination.page - 1))}
         disabled={disabled || pagination.page <= 1}
       >
-        <ChevronLeft size={13} /> Previous
+        <ChevronLeft size={13} /> <span className="hidden sm:inline">Previous</span><span className="sm:hidden">Prev</span>
       </AdminButton>
       <span className="text-[10px] text-vault-muted">
         Page {pagination.page} of {pagination.totalPages} · {pagination.total} total

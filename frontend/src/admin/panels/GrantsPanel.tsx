@@ -61,7 +61,7 @@ export function GrantsPanel() {
               setPage(1);
               setActive(event.target.value as typeof active);
             }}
-            className="w-auto"
+            className="w-full sm:w-auto"
           >
             <option value="true">Active</option>
             <option value="false">Expired / revoked</option>
@@ -75,7 +75,7 @@ export function GrantsPanel() {
             }}
             placeholder="Filter by vault ID"
             spellCheck={false}
-            className="max-w-[220px]"
+            className="w-full sm:max-w-[220px]"
           />
           <span className="ml-auto text-[10px] text-vault-muted">
             {data?.pagination.total ?? 0} grant(s)

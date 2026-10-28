@@ -59,7 +59,7 @@ export function AuditPanel() {
 
       <AdminCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-vault-border p-3">
-          <div className="relative min-w-[200px] flex-1">
+          <div className="relative w-full min-w-0 sm:min-w-[200px] sm:flex-1">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-vault-muted" />
             <AdminInput
               value={action}
@@ -77,7 +77,7 @@ export function AuditPanel() {
             }}
             placeholder="Filter by admin vault ID"
             spellCheck={false}
-            className="max-w-[220px]"
+            className="w-full sm:max-w-[220px]"
           />
           <span className="ml-auto flex items-center gap-1.5 text-[10px] text-vault-muted">
             <ScrollText size={12} /> {data?.pagination.total ?? 0} entries
@@ -89,8 +89,38 @@ export function AuditPanel() {
         ) : logs.length === 0 ? (
           <AdminEmpty>No audit entries match this filter.</AdminEmpty>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[880px] text-left text-[11px]">
+          <>
+            <div className="divide-y divide-vault-border md:hidden">
+              {logs.map((log) => (
+                <div key={log.id} className="px-3 py-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="min-w-0 truncate font-mono text-[11px] text-vault-text">{log.action}</p>
+                    <span className="flex-shrink-0 text-[10px] text-vault-muted">
+                      {formatDate(log.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate font-mono text-[10px] text-vault-muted">
+                    {log.adminVaultId} · {log.ip || "no ip"}
+                  </p>
+                  {log.target.type && (
+                    <p className="mt-1 truncate text-[10px] text-vault-muted">
+                      {log.target.type}:{log.target.id || "—"}
+                    </p>
+                  )}
+                  {Object.keys(log.details).length > 0 && (
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-[10px] text-vault-muted">Details</summary>
+                      <pre className="mt-1 overflow-auto whitespace-pre-wrap break-words text-[10px] text-vault-muted">
+                        {JSON.stringify(log.details, null, 2)}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[880px] text-left text-[11px]">
               <thead className="border-b border-vault-border text-[10px] uppercase tracking-wider text-vault-muted">
                 <tr>
                   <th className="px-3 py-2 font-medium">Time</th>
@@ -130,6 +160,7 @@ export function AuditPanel() {
               </tbody>
             </table>
           </div>
+          </>
         )}
         <AdminPagination pagination={data?.pagination ?? null} onPage={setPage} disabled={loading} />
       </AdminCard>

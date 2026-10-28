@@ -63,7 +63,7 @@ export function RequestsPanel() {
               setPage(1);
               setStatus(event.target.value as typeof status);
             }}
-            className="w-auto"
+            className="w-full sm:w-auto"
           >
             <option value="pending">Pending</option>
             <option value="approved">Approved</option>
@@ -80,7 +80,7 @@ export function RequestsPanel() {
             }}
             placeholder="Filter by vault ID"
             spellCheck={false}
-            className="max-w-[220px]"
+            className="w-full sm:max-w-[220px]"
           />
           <span className="ml-auto text-[10px] text-vault-muted">
             {data?.pagination.total ?? 0} request(s)

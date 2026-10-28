@@ -49,10 +49,10 @@ export function ReauthDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 px-4">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-black/70 px-4 py-6">
       <form
         onSubmit={(event) => void submit(event)}
-        className="w-full max-w-sm border border-vault-border bg-vault-surface p-5 shadow-2xl"
+        className="my-auto w-full max-w-sm border border-vault-border bg-vault-surface p-4 shadow-2xl sm:p-5"
       >
         <div className="mb-4 flex items-start gap-3">
           <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center bg-vault-elevated text-vault-text">

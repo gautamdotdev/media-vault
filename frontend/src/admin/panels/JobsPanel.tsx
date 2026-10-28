@@ -122,7 +122,7 @@ export function JobsPanel() {
               setPage(1);
               setStatus(event.target.value);
             }}
-            className="w-auto"
+            className="w-full sm:w-auto"
           >
             <option value="active">Active</option>
             <option value="failed">Failed</option>
@@ -138,7 +138,7 @@ export function JobsPanel() {
             }}
             placeholder="Filter by vault ID"
             spellCheck={false}
-            className="max-w-[220px]"
+            className="w-full sm:max-w-[220px]"
           />
           <span className="ml-auto flex items-center gap-1.5 text-[10px] text-vault-muted">
             <Activity size={12} /> {data?.pagination.total ?? 0} job(s)
@@ -150,8 +150,66 @@ export function JobsPanel() {
         ) : jobs.length === 0 ? (
           <AdminEmpty>No upload jobs match this filter.</AdminEmpty>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[920px] text-left text-[11px]">
+          <>
+            <div className="divide-y divide-vault-border md:hidden">
+              {jobs.map((job) => {
+                const pct =
+                  job.fileSize > 0
+                    ? Math.min(100, Math.round((job.bytesUploaded / job.fileSize) * 100))
+                    : job.status === "completed"
+                      ? 100
+                      : 0;
+                const active = ACTIVE_STATUSES.split(",").includes(job.status);
+                return (
+                  <div key={job.jobId} className="px-3 py-3">
+                    <div className="flex items-start gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-medium text-vault-text">{job.fileName}</p>
+                        <p className="truncate font-mono text-[10px] text-vault-muted">
+                          {job.vaultId} · {shortId(job.jobId)}
+                        </p>
+                      </div>
+                      <AdminBadge tone={statusTone(job.status)}>{job.status}</AdminBadge>
+                    </div>
+
+                    <div className="mt-2 flex items-center gap-2">
+                      <div className="h-1.5 flex-1 bg-vault-elevated">
+                        <div className="h-full bg-vault-success" style={{ width: `${pct}%` }} />
+                      </div>
+                      <span className="text-[10px] text-vault-muted">{pct}%</span>
+                    </div>
+                    <p className="mt-1 text-[10px] text-vault-muted">
+                      {formatBytes(job.bytesUploaded)} / {formatBytes(job.fileSize)} ·{" "}
+                      {job.storageAccountKey} · attempt {job.attempts} · {formatRelative(job.updatedAt)}
+                    </p>
+                    {job.lastError?.message && (
+                      <p className="mt-1 text-[10px] leading-relaxed text-vault-danger">
+                        {job.lastError.message}
+                      </p>
+                    )}
+                    {active && (
+                      <AdminButton
+                        size="sm"
+                        variant="danger"
+                        className="mt-2"
+                        disabled={busy === job.jobId}
+                        onClick={() => void cancel(job)}
+                      >
+                        {busy === job.jobId ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <Ban size={12} />
+                        )}
+                        Cancel
+                      </AdminButton>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[920px] text-left text-[11px]">
               <thead className="border-b border-vault-border text-[10px] uppercase tracking-wider text-vault-muted">
                 <tr>
                   <th className="px-3 py-2 font-medium">File</th>
@@ -234,6 +292,7 @@ export function JobsPanel() {
               </tbody>
             </table>
           </div>
+          </>
         )}
         <AdminPagination pagination={data?.pagination ?? null} onPage={setPage} disabled={loading} />
       </AdminCard>

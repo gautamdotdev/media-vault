@@ -35,7 +35,7 @@ export function AdminLogin() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-vault-bg px-4 py-10">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-vault-bg px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">
           <div className="mb-3 flex h-12 w-12 items-center justify-center border border-vault-border bg-vault-surface text-vault-text">
@@ -92,7 +92,7 @@ export function AdminLogin() {
                   {error}
                   {errorCode === "FEATURE_NOT_CONFIGURED" && (
                     <span className="mt-1 block text-vault-muted">
-                      Set ADMIN_VAULT_IDS and FEATURE_ADMIN=true on the server, then redeploy.
+                      Add this vault to ADMIN_VAULT_IDS, or mark it isAdmin in MongoDB (npm run admin:vaults), then try again.
                     </span>
                   )}
                 </span>
