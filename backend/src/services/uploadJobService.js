@@ -8,6 +8,7 @@ import { recordActivity } from "../utils/activityLog.js";
 import {
   findResource,
   getAccountCredentials,
+  renameUploadPath,
   signUpload,
 } from "./cloudinaryClient.js";
 import { adjustAccountCounters } from "./storageAccountService.js";
@@ -238,12 +239,31 @@ export async function recordProgress(jobId, vaultId, { uploadedChunks = [], byte
 }
 
 async function resolveAsset(job) {
-  const found = await findResource(
-    job.storageAccountKey,
-    job.publicId,
-    job.resourceType === "auto" ? null : job.resourceType,
-  );
-  return found;
+  const preferredType = job.resourceType === "auto" ? null : job.resourceType;
+  const found = await findResource(job.storageAccountKey, job.publicId, preferredType);
+  if (found) return found;
+
+  // Backwards compatibility: signatures used to include both `folder` and the
+  // fully-qualified `public_id`, so Cloudinary stored the asset at
+  // `folder + "/" + public_id`. Move it back to the canonical public id the job
+  // (and every later request) expects.
+  const legacyPublicId = `${folderForVault(job.vaultId)}/${job.publicId}`;
+  if (legacyPublicId === job.publicId) return null;
+
+  const legacy = await findResource(job.storageAccountKey, legacyPublicId, preferredType);
+  if (!legacy) return null;
+
+  try {
+    await renameUploadPath(job.storageAccountKey, legacyPublicId, job.publicId, {
+      resourceType: legacy.resourceType,
+    });
+    const repaired = await findResource(job.storageAccountKey, job.publicId, preferredType);
+    if (repaired) return repaired;
+  } catch {
+    // Rename is best-effort (another worker may have moved it, or the target
+    // now exists). The legacy result is still a valid asset, so use it.
+  }
+  return legacy;
 }
 
 export async function finalizeJob(job, req = null) {

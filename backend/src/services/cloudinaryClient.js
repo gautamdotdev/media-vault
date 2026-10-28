@@ -196,6 +196,26 @@ export async function renameAsset(key, fromPublicId, toPublicId, { resourceType 
   return call("rename", () => cloudinary.uploader.rename(fromPublicId, toPublicId, options));
 }
 
+/**
+ * Rename an asset while keeping it in Cloudinary's `upload` delivery type.
+ * Used to repair assets stored under a duplicated folder path.
+ */
+export async function renameUploadPath(
+  key,
+  fromPublicId,
+  toPublicId,
+  { resourceType = "image" } = {},
+) {
+  const options = {
+    ...(await sdkOptions(key)),
+    type: "upload",
+    resource_type: resourceType,
+    invalidate: true,
+    overwrite: false,
+  };
+  return call("rename", () => cloudinary.uploader.rename(fromPublicId, toPublicId, options));
+}
+
 export async function uploadFromUrl(key, sourceUrl, options = {}) {
   const sdk = {
     ...(await sdkOptions(key)),
