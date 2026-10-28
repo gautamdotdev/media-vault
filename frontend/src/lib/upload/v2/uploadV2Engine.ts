@@ -226,7 +226,6 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
     formData.append("api_key", signature.api_key);
     formData.append("timestamp", String(signature.timestamp));
     formData.append("signature", signature.signature);
-    formData.append("folder", signature.folder);
     formData.append("public_id", signature.public_id);
 
     return pRetry(
@@ -262,7 +261,6 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
     formData.append("api_key", signature.api_key);
     formData.append("timestamp", String(signature.timestamp));
     formData.append("signature", signature.signature);
-    formData.append("folder", signature.folder);
     formData.append("public_id", signature.public_id);
 
     lastResponse = await pRetry(

@@ -12,7 +12,6 @@ import {
   assertVaultId,
   buildSignature,
   createJobs,
-  folderForVault,
   normalizeResourceType,
   parseFileSize,
 } from "../services/uploadJobService.js";
@@ -89,9 +88,10 @@ export const getChunkedUploadSignature = asyncHandler(async (req, res) => {
   const job = await UploadJob.findOne({ vaultId, publicId });
   const accountKey = job?.storageAccountKey || (await pickAccountForUpload({ vaultId, fileSize: size }));
 
-  const folder = folderForVault(vaultId);
   const timestamp = Math.floor(Date.now() / 1000);
-  const signature = await signUpload(accountKey, { folder, public_id: publicId, timestamp });
+  // publicId already includes the folder — do not sign/send `folder` too, or
+  // Cloudinary duplicates the path in the stored asset.
+  const signature = await signUpload(accountKey, { public_id: publicId, timestamp });
   const { cloudName, apiKey } = await getAccountCredentials(accountKey);
 
   res.json({
@@ -100,7 +100,6 @@ export const getChunkedUploadSignature = asyncHandler(async (req, res) => {
     timestamp,
     api_key: apiKey,
     cloud_name: cloudName,
-    folder,
     resource_type: normalizeResourceType(resourceType),
     public_id: publicId,
     chunk_size: CHUNK_SIZE,

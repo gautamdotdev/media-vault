@@ -68,9 +68,12 @@ export function normalizeResourceType(resourceType) {
 }
 
 async function buildSignature(job, accountKey = job.storageAccountKey) {
-  const folder = folderForVault(job.vaultId);
   const timestamp = Math.floor(Date.now() / 1000);
-  const params = { folder, public_id: job.publicId, timestamp };
+  // `public_id` already contains the vault folder. Passing Cloudinary's
+  // `folder` parameter as well makes it prefix the path a second time
+  // (media-vault/<id>/media-vault/<id>/<uuid>), so the asset can never be found
+  // again by the public id stored on the job.
+  const params = { public_id: job.publicId, timestamp };
   const signature = await signUpload(accountKey, params);
   const { cloudName, apiKey } = await getAccountCredentials(accountKey);
   return {
@@ -78,7 +81,6 @@ async function buildSignature(job, accountKey = job.storageAccountKey) {
     timestamp,
     api_key: apiKey,
     cloud_name: cloudName,
-    folder,
     resource_type: job.resourceType || "auto",
     public_id: job.publicId,
     chunked: job.chunked,

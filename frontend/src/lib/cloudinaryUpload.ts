@@ -82,7 +82,6 @@ function toTaskParams(response: UploadSignatureResponse): UploadTaskParams {
     timestamp: response.timestamp,
     api_key: response.api_key,
     cloud_name: response.cloud_name,
-    folder: response.folder,
     resource_type: response.resource_type,
     public_id: response.public_id,
     chunked: response.chunked,

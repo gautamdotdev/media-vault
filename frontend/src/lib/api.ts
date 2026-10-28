@@ -53,7 +53,6 @@ export interface UploadSignatureResponse {
   timestamp: number;
   api_key: string;
   cloud_name: string;
-  folder: string;
   resource_type: string;
   public_id: string;
   chunked: boolean;

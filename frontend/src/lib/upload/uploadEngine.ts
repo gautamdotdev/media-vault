@@ -25,7 +25,6 @@ export interface UploadTaskParams {
   timestamp: number;
   api_key: string;
   cloud_name: string;
-  folder: string;
   resource_type: string;
   public_id: string;
   chunked: boolean;
@@ -197,7 +196,6 @@ async function uploadSingle(
   formData.append("api_key", params.api_key);
   formData.append("timestamp", String(params.timestamp));
   formData.append("signature", params.signature);
-  formData.append("folder", params.folder);
   formData.append("public_id", params.public_id);
 
   const url = `https://api.cloudinary.com/v1_1/${params.cloud_name}/${params.resource_type}/upload`;
@@ -263,7 +261,6 @@ async function uploadChunked(
     formData.append("api_key", params.api_key);
     formData.append("timestamp", String(params.timestamp));
     formData.append("signature", params.signature);
-    formData.append("folder", params.folder);
     formData.append("public_id", params.public_id);
 
     const url = `https://api.cloudinary.com/v1_1/${params.cloud_name}/${params.resource_type}/upload`;
