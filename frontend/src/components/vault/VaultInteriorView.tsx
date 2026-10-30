@@ -365,9 +365,68 @@ function VaultInteriorContent({
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      // Tapping the last selected item off leaves selection mode, matching
+      // native photo pickers. "Deselect all" in the bar keeps the mode open.
+      if (next.size === 0) setSelectMode(false);
       return next;
     });
   }, [setSelected]);
+
+  const startSelection = useCallback((id: string) => {
+    setSelectMode(true);
+    setSelected(new Set([id]));
+  }, [setSelected]);
+
+  const rangeSelect = useCallback((ids: string[]) => {
+    setSelectMode(true);
+    setSelected(new Set(ids));
+  }, [setSelected]);
+
+  const addToSelection = useCallback((id: string) => {
+    setSelected(prev => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, [setSelected]);
+
+  const selectAll = useCallback(() => {
+    setSelectMode(true);
+    setSelected(new Set(filteredMedia.map((item) => item.id)));
+  }, [filteredMedia, setSelected]);
+
+  const deselectAll = useCallback(() => {
+    setSelected(new Set());
+  }, [setSelected]);
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectMode(false);
+    setSelected(new Set());
+  }, [setSelected]);
+
+  // Desktop selection shortcuts: Ctrl/Cmd+A selects everything currently
+  // filtered; Escape leaves selection mode.
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable) return;
+      }
+      if (e.key === 'Escape' && selectMode) {
+        e.preventDefault();
+        exitSelectionMode();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && !previewIndex && !uploadView) {
+        e.preventDefault();
+        selectAll();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [selectMode, exitSelectionMode, selectAll, previewIndex, uploadView]);
 
   if (uploadView) {
     const handleUpload = async (files: File[], onProgress?: Parameters<typeof onUploadMedia>[1]) => {
@@ -461,7 +520,7 @@ function VaultInteriorContent({
 
   return (
     <div
-      className="flex flex-col h-screen bg-vault-bg relative"
+      className="relative flex h-dvh-app flex-col bg-vault-bg"
       onDragOver={e => { e.preventDefault(); setIsDraggingGlobal(true); }}
       onDragLeave={e => {
         if (e.currentTarget === e.target) setIsDraggingGlobal(false);
@@ -507,23 +566,29 @@ function VaultInteriorContent({
         onViewModeChange={setViewMode}
         selectMode={selectMode}
         onToggleSelectMode={() => { setSelectMode(!selectMode); setSelected(new Set()); }}
+        selectedCount={selected.size}
+        totalCount={filteredMedia.length}
+        onSelectAll={selectAll}
+        onDeselectAll={deselectAll}
+        onStarSelected={() => { selected.forEach(id => { void toggleStar(id); }); setSelected(new Set()); }}
+        onRemoveSelected={() => setConfirmBulkDelete(true)}
       />
 
       <div className="flex-1 overflow-y-auto">
         {shareSelectRoute && (
-          <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-vault-border bg-vault-surface/95 px-4 py-3 backdrop-blur">
-            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center bg-vault-accent/10 text-vault-accent">
+          <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-vault-border bg-vault-surface/95 px-page py-3 backdrop-blur">
+            <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center bg-vault-accent/10 text-vault-accent">
               <Share2 size={17} />
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-vault-text">Select media to share</p>
-              <p className="truncate text-[10px] text-vault-muted">
+              <p className="mt-1 truncate text-[10px] text-vault-muted">
                 Only checked items will be visible through the public link.
               </p>
             </div>
             <button
               onClick={() => navigate(sharePath)}
-              className="flex items-center gap-1.5 border border-vault-border px-2.5 py-1.5 text-[10px] font-medium text-vault-text transition-colors hover:bg-vault-elevated"
+              className="flex min-h-11 flex-shrink-0 items-center gap-2 border border-vault-border px-3 text-[10px] font-medium text-vault-text transition-colors hover:bg-vault-elevated"
             >
               <ArrowLeft size={12} />
               Share settings
@@ -541,6 +606,9 @@ function VaultInteriorContent({
           selectMode={selectMode && !shareSelectRoute}
           selected={selected}
           onToggleSelectItem={toggleSelectItem}
+          onStartSelection={startSelection}
+          onRangeSelect={rangeSelect}
+          onAddToSelection={addToSelection}
           onPreview={updatePreviewUrl}
           onToggleStar={toggleStar}
           onUpload={() => setUploadView(true)}
@@ -548,10 +616,6 @@ function VaultInteriorContent({
       </div>
 
       <SelectionBar
-        selectMode={selectMode && !shareSelectRoute}
-        selectedCount={selected.size}
-        onStarSelected={() => { selected.forEach(id => { void toggleStar(id); }); setSelected(new Set()); }}
-        onRemoveSelected={() => setConfirmBulkDelete(true)}
         shareMode={shareSelectRoute ? 'selected' : 'full'}
         shareSelectionCount={shareSelection.size}
         shareSaving={shareAction === 'save'}

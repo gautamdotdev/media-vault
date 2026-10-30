@@ -45,6 +45,44 @@
 
 :root {
   --radius: 0.375rem;
+
+  /* Spacing scale — the only values allowed for padding, margin and gap. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Layout rhythm */
+  --page-gutter: 16px;
+  --content-max: 1200px;
+  --section-gap: 48px;
+  --section-gap-lg: 64px;
+  --touch-target: 44px;
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Layering */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-header: 30;
+  --z-selection: 40;
+  --z-overlay: 50;
+  --z-sheet: 60;
+  --z-danger: 70;
+  --z-preview: 100;
+  --z-toast: 110;
+
   --vault-bg: #000000;
   --vault-surface: #0a0a0a;
   --vault-elevated: #171717;
@@ -108,20 +146,191 @@
   --ring: #d4d4d4;
 }
 
+@media (min-width: 768px) {
+  :root {
+    --page-gutter: 24px;
+    --section-gap: 64px;
+    --section-gap-lg: 80px;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --page-gutter: 32px;
+  }
+}
+
+@media (min-width: 1440px) {
+  :root {
+    --page-gutter: 40px;
+  }
+}
+
 @layer base {
   * {
     border-color: var(--color-border);
   }
+  html {
+    height: 100%;
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
+    min-height: 100dvh;
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+  }
+  #root {
+    min-height: 100dvh;
+  }
+  /* Consistent, always-visible keyboard focus. */
+  :where(a, button, input, select, textarea, summary, [role="button"], [tabindex]):focus-visible {
+    outline: 2px solid var(--vault-accent);
+    outline-offset: 2px;
+  }
+  :where(a, button, input, select, textarea, summary, [role="button"], [tabindex]):focus:not(:focus-visible) {
+    outline: none;
+  }
+  /* UI chrome is not selectable; real text fields and copyable prose stay selectable. */
+  :where(button, a, summary, [role="button"], .no-select, .media-surface) {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  :where(input, textarea, select, [contenteditable="true"], .selectable) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  :where(img, video) {
+    -webkit-user-drag: none;
+  }
+  button,
+  [role="button"],
+  a {
+    touch-action: manipulation;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--vault-accent) 24%, transparent);
   }
 }
 
-::-webkit-scrollbar { width: 0px; }
+/* Touch press feedback replaces the browser tap flash on non-hover devices. */
+@media (hover: none) {
+  :where(button, [role="button"], a):not(:disabled):active {
+    transform: scale(0.97);
+    transition: transform var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@layer utilities {
+  .px-page {
+    padding-inline: var(--page-gutter);
+  }
+  .pl-page {
+    padding-left: var(--page-gutter);
+  }
+  .pr-page {
+    padding-right: var(--page-gutter);
+  }
+  .container-page {
+    width: 100%;
+    max-width: var(--content-max);
+    margin-inline: auto;
+    padding-inline: var(--page-gutter);
+  }
+  .container-narrow {
+    width: 100%;
+    max-width: 32rem;
+    margin-inline: auto;
+    padding-inline: var(--page-gutter);
+  }
+  .section-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--section-gap);
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  .min-touch {
+    min-height: var(--touch-target);
+    min-width: var(--touch-target);
+  }
+  .h-dvh-app {
+    height: 100dvh;
+  }
+}
+
+/* Scrollbars: hidden in the app on touch, thin and styled on desktop. */
+::-webkit-scrollbar { width: 0px; height: 0px; }
+@media (min-width: 768px) {
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--vault-muted) 28%, transparent);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--vault-muted) 45%, transparent);
+  }
+}
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-.safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+/* Bottom sheet motion — transform/opacity only. */
+@keyframes sheet-in {
+  from { transform: translate3d(0, 100%, 0); opacity: 0.6; }
+  to { transform: translate3d(0, 0, 0); opacity: 1; }
+}
+@keyframes sheet-out {
+  from { transform: translate3d(0, 0, 0); opacity: 1; }
+  to { transform: translate3d(0, 100%, 0); opacity: 0.6; }
+}
+@keyframes sheet-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sheet-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.sheet-panel[data-state="open"] { animation: sheet-in var(--duration-slow) var(--ease-out); }
+.sheet-panel[data-state="closed"] { animation: sheet-out var(--duration-base) var(--ease-in); }
+.sheet-overlay[data-state="open"] { animation: sheet-fade-in var(--duration-base) var(--ease-out); }
+.sheet-overlay[data-state="closed"] { animation: sheet-fade-out var(--duration-base) var(--ease-in); }
+@media (min-width: 640px) {
+  .sheet-panel[data-state="open"] { animation: sheet-fade-in var(--duration-base) var(--ease-out); }
+  .sheet-panel[data-state="closed"] { animation: sheet-fade-out var(--duration-base) var(--ease-in); }
+}
+
+/* Page transitions */
+@keyframes page-in {
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes settings-drill-in {
+  from { opacity: 0; transform: translate3d(16px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.page-enter { animation: page-in var(--duration-base) var(--ease-out); }
+.settings-drill-in { animation: settings-drill-in var(--duration-base) var(--ease-out); }

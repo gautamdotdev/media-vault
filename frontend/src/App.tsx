@@ -201,10 +201,10 @@ export default function App() {
 
   if (isLoading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-vault-bg text-vault-text">
+      <div className="flex h-dvh-app items-center justify-center bg-vault-bg text-vault-text">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-2 border-vault-accent border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-sm font-medium tracking-widest uppercase opacity-50">Opening Vaults...</p>
+          <div className="h-12 w-12 animate-spin rounded-full border-2 border-vault-accent border-t-transparent"></div>
+          <p className="text-sm font-medium uppercase tracking-widest opacity-50">Opening Vaults...</p>
         </div>
       </div>
     );
@@ -213,7 +213,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <div className="h-screen flex flex-col bg-vault-bg text-vault-text overflow-hidden">
+        <div className="flex h-dvh-app flex-col overflow-hidden bg-vault-bg text-vault-text">
           <OfflineBanner />
           <NetworkStatusIndicator />
           <PendingOperationsIndicator />

@@ -2,11 +2,6 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Save, Loader2 } from 'lucide-react';
 
 interface SelectionBarProps {
-  selectMode: boolean;
-  selectedCount: number;
-  onStarSelected: () => void;
-  onRemoveSelected: () => void;
-
   shareMode: 'full' | 'selected';
   shareSelectionCount: number;
   shareSaving: boolean;
@@ -16,11 +11,11 @@ interface SelectionBarProps {
   onSaveShareSelection: () => void;
 }
 
+/**
+ * Bottom action bar for the share picker. The media selection actions live in
+ * the morphing top app bar; this bar only appears for the share-specific flow.
+ */
 export function SelectionBar({
-  selectMode,
-  selectedCount,
-  onStarSelected,
-  onRemoveSelected,
   shareMode,
   shareSelectionCount,
   shareSaving,
@@ -29,53 +24,36 @@ export function SelectionBar({
   onSaveShareSelection,
 }: SelectionBarProps) {
   return (
-    <>
-      <AnimatePresence>
-        {selectMode && selectedCount > 0 && (
-          <motion.div
-            initial={{ y: 60 }}
-            animate={{ y: 0 }}
-            exit={{ y: 60 }}
-            className="fixed bottom-0 left-0 right-0 z-40 bg-vault-surface border-t border-vault-border px-4 py-3 flex items-center justify-between safe-bottom"
-          >
-            <span className="text-xs text-vault-muted">{selectedCount} selected</span>
-            <div className="flex gap-2">
-              <button onClick={onStarSelected} className="px-3 py-1.5 border border-vault-border text-vault-text text-xs hover:bg-vault-elevated transition-colors">
-                Star
-              </button>
-              <button onClick={onRemoveSelected} className="px-3 py-1.5 border border-vault-danger/30 text-vault-danger text-xs hover:bg-vault-danger/10 transition-colors">
-                Remove
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {shareMode === 'selected' && (
-          <motion.div
-            initial={{ y: 60 }}
-            animate={{ y: 0 }}
-            exit={{ y: 60 }}
-            className="fixed bottom-0 left-0 right-0 z-40 bg-vault-surface border-t border-vault-border px-4 py-3 flex items-center justify-between safe-bottom"
-          >
-            <span className="text-xs text-vault-muted">{shareSelectionCount} selected for sharing</span>
-            <div className="flex gap-2">
-              <button onClick={onCancelShareSelection} className="px-3 py-1.5 border border-vault-border text-vault-text text-xs hover:bg-vault-elevated transition-colors">
-                Cancel
-              </button>
-              <button
-                onClick={onSaveShareSelection}
-                disabled={shareBusy || shareSelectionCount === 0}
-                className="px-3 py-1.5 bg-vault-accent text-vault-bg text-xs font-medium hover:opacity-90 disabled:opacity-40 transition-opacity flex items-center gap-1"
-              >
-                {shareSaving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-                Save Selection
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </>
+    <AnimatePresence>
+      {shareMode === 'selected' && (
+        <motion.div
+          initial={{ y: 80 }}
+          animate={{ y: 0 }}
+          exit={{ y: 80 }}
+          transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+          className="safe-bottom fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-3 border-t border-vault-border bg-vault-surface px-page py-3"
+        >
+          <span className="min-w-0 flex-1 truncate text-xs text-vault-muted" aria-live="polite">
+            {shareSelectionCount} selected for sharing
+          </span>
+          <div className="flex flex-shrink-0 gap-2">
+            <button
+              onClick={onCancelShareSelection}
+              className="min-h-11 border border-vault-border px-3 text-xs text-vault-text transition-colors hover:bg-vault-elevated"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={onSaveShareSelection}
+              disabled={shareBusy || shareSelectionCount === 0}
+              className="flex min-h-11 items-center gap-2 bg-vault-accent px-3 text-xs font-medium text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-40"
+            >
+              {shareSaving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+              Save Selection
+            </button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

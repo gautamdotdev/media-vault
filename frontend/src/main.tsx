@@ -2,8 +2,11 @@ import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { NetworkStatusProvider } from '@/components/NetworkStatusProvider'
+import { installAppFeel } from '@/lib/appFeel'
 import './pwa'
 import './index.css'
+
+installAppFeel()
 
 const App = lazy(() => import('./App.tsx'))
 const AdminApp = lazy(() => import('./admin/AdminApp'))
@@ -13,10 +16,10 @@ const isAdminRoute =
 
 function BootScreen({ label }: { label: string }) {
   return (
-    <div className="h-screen flex items-center justify-center bg-vault-bg text-vault-text">
+    <div className="flex h-dvh-app items-center justify-center bg-vault-bg text-vault-text">
       <div className="flex flex-col items-center gap-4">
-        <div className="w-12 h-12 border-2 border-vault-accent border-t-transparent rounded-full animate-spin"></div>
-        <p className="text-sm font-medium tracking-widest uppercase opacity-50">{label}</p>
+        <div className="h-12 w-12 animate-spin rounded-full border-2 border-vault-accent border-t-transparent"></div>
+        <p className="text-sm font-medium uppercase tracking-widest opacity-50">{label}</p>
       </div>
     </div>
   )
