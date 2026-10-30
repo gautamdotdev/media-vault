@@ -2,8 +2,8 @@
 
 > **File:** `PROJECT_DETAILS.md`
 > **Project:** Media Vault (UI brand: **VaultDrop**)
-> **Last updated:** 2026-10-27
-> **Document version:** 2.0.0
+> **Last updated:** 2026-10-30
+> **Document version:** 2.1.0
 > **Status:** Living document — must be updated with every code change.
 
 ---
@@ -478,6 +478,7 @@ Unique `(vaultId, originalMediaId)` makes double deletes idempotent; indexes on 
 | localStorage | `media-vault-device-id` | Stable device UUID for audit logs |
 | JS module memory | `adminSession.ts` | Admin JWT, admin identity, reauth token, expiry timestamps. **Never persisted**; refresh clears it. |
 | Zustand memory | `useUploadV2Store` | Current upload batch, item status/progress, File handles. Not persisted; File handles die with the tab. |
+| localStorage | `media-vault-upload-original-quality` | `"true"` when the user enabled **Original quality** uploads (default off). Read by both upload engines and by resumed Dexie uploads. |
 
 ---
 
@@ -634,7 +635,7 @@ All private vault routes require `Authorization: Bearer <session JWT>`. Admin ro
 | 3 | Unlock with password (online/offline) | `AccessVaultView.tsx`, `App.handleOpenVault`, `vaultController.accessVault`, `offlineAuth.ts` |
 | 4 | Biometric unlock, devices, recovery codes | `biometricController`, `biometricService.ts`, `SecuritySettings.tsx`, `AccessVaultView.tsx` |
 | 5 | Vault dashboard, filters, search, selection | `VaultInteriorView.tsx`, `VaultToolbar.tsx`, `MediaGrid.tsx`, `SelectionBar.tsx` |
-| 6 | Upload pipeline (legacy queue/chunking + Upload v2 server jobs) | `uploadEngine.ts`, `uploadV2Engine.ts`, `UploadView.tsx`, `UploadViewV2.tsx`, `uploadJobController.js` |
+| 6 | Upload pipeline (legacy queue/chunking + Upload v2 server jobs, original-quality toggle) | `uploadEngine.ts`, `uploadV2Engine.ts`, `mediaProcessing.ts`, `uploadPreferences.ts`, `UploadQualityToggle.tsx`, `UploadView.tsx`, `UploadViewV2.tsx`, `uploadJobController.js` |
 | 7 | Media preview (image zoom, video controls) | `MediaPreview.tsx`, `mediaThumbs.tsx` |
 | 8 | Archive on delete / clear all / soft-destroy + restore | `ArchiveView.tsx`, `useVaultActions.ts`, `archiveService.js`, `vaultController` |
 | 9 | Sharing (full or selected, public read-only) | `ShareDrawer.tsx`, `SharedVaultView.tsx`, `vaultController` |
@@ -897,13 +898,13 @@ Using real routes means refresh, back button, and deep links behave correctly.
 
 ## 14. Feature 6 — Upload Pipeline (Upload System v2 + Legacy)
 
-Upload has a browser half (selection, HEIC conversion, compression, device-aware queues, progress, retries) and a server half (durable job records, storage routing, signatures, Cloudinary verification, finalization). Upload v2 is the default; the legacy pipeline is kept behind `VITE_UPLOAD_V2=false`.
+Upload has a browser half (selection, optional HEIC decode, quality-aware compression, device-aware queues, progress, retries) and a server half (durable job records, storage routing, signatures, Cloudinary verification, finalization). Upload v2 is the default; the legacy pipeline is kept behind `VITE_UPLOAD_V2=false`. The upload view exposes an **Original quality** toggle (off by default) that uploads the exact original bytes with no compression, resizing or format conversion.
 
 ### Purpose
 Upload large photos/videos reliably and concurrently without freezing low-end devices, keep durable progress on the server, retry silently, and give the user an explicit re-select path only when automatic recovery is exhausted.
 
 ### Files
-Browser v2: `frontend/src/components/vault/UploadViewV2.tsx`, `frontend/src/lib/upload/v2/uploadV2Engine.ts`, `uploadV2Store.ts`, `deviceProfile.ts`, `thumbnailQueue.ts`, `frontend/src/lib/upload/uploadConfig.ts`, `frontend/src/hooks/useVaultActions.ts`, `frontend/src/lib/api.ts`.
+Browser v2: `frontend/src/components/vault/UploadViewV2.tsx`, `frontend/src/lib/upload/v2/uploadV2Engine.ts`, `uploadV2Store.ts`, `deviceProfile.ts`, `thumbnailQueue.ts`, `frontend/src/lib/upload/uploadConfig.ts`, `frontend/src/lib/upload/mediaProcessing.ts`, `frontend/src/lib/upload/uploadPreferences.ts`, `frontend/src/components/vault/UploadQualityToggle.tsx`, `frontend/src/hooks/useVaultActions.ts`, `frontend/src/lib/api.ts`.
 
 Browser legacy: `frontend/src/components/vault/UploadView.tsx`, `frontend/src/lib/cloudinaryUpload.ts`, `frontend/src/lib/upload/uploadEngine.ts`, `offlineUploadStore.ts`.
 
@@ -920,35 +921,44 @@ Server: `backend/src/controllers/uploadJobController.js`, `backend/src/routes/up
 | Jobs per create request | 50 | `createJobsSchema` |
 | Job signature TTL | 60 min; client refreshes after 50 min | `uploadJobService.js`, `uploadV2Engine.ts` |
 | Upload-job API limit | 60 / min / vault | `uploadJobLimiter` |
-| Retries | Client: 3 per network operation + 3 job rounds; server: quota re-route up to 3 rounds | `uploadV2Engine.ts`, `uploadJobService.js` |
+| Retries | Client: 4 per network operation with jitter + 3 job rounds; offline retries wait for `online`; server: quota re-route up to 3 rounds | `uploadV2Engine.ts`, `uploadJobService.js` |
 | Device concurrency | low 2 image/1 video, medium 3/1, high 4/2 | `deviceProfile.ts` |
 | Thumbnail concurrency | low 1, medium 2, high 3 | `deviceProfile.ts` |
 | Metadata batch (legacy) | 1 per upload, API accepts up to 100 | `uploadMediaSchema` |
+| Optimized image ceiling | 4096 px, 6 MB, WebP quality 0.92 (PNG 0.96); files ≤512 KB are left untouched | `mediaProcessing.ts` |
 
 ### Feature flag and selection
 - `uploadV2Enabled = import.meta.env.VITE_UPLOAD_V2 !== "false"`; v2 is on by default.
 - `VaultInteriorView` mounts `UploadViewV2` or the legacy `UploadView` based on that flag.
-- `useVaultActions.uploadMedia` keeps the same public signature so both views and offline queuing work.
+- `useVaultActions.uploadMedia` keeps the same public signature (`files`, `onProgress`, optional `{ retryClientId, originalQuality }`) so both views and offline queuing work.
+- `useOriginalQualityPreference` (localStorage `media-vault-upload-original-quality`) is the single source of truth for the toggle. It defaults to **off** and is shared across tabs.
 
 ### Browser flow — selecting files (`UploadViewV2`)
 1. Accepts `image/*,video/*,.heic,.heif` plus drag & drop.
-2. HEIC/HEIF → JPEG via `heic2any` (quality 0.8), sequential to bound memory; failure falls back to the original.
-3. Files are added to the in-memory `useUploadV2Store`; thumbnails are generated in a **separate** `PQueue` (128 px JPEG) so decode work cannot starve uploads.
+2. Files are added to the in-memory `useUploadV2Store` **untouched**; HEIC decode and compression are deferred to upload time so toggling “Original quality” applies to files already in the list. Thumbnails are generated in a **separate** `PQueue` (128 px JPEG; HEIC is decoded losslessly to PNG first) so decode work cannot starve uploads.
+3. The upload view shows the **Original quality** switch above the drop zone (`UploadQualityToggle`). It is off by default; when on, files are uploaded byte-for-byte (full resolution, original format, no WebP conversion), which is slower and uses more storage. The choice is remembered per browser.
 4. The UI shows a virtualized-style fixed-row list (custom implementation, no `@tanstack/react-virtual` dependency), so thousands of selected files do not create thousands of DOM nodes.
 5. On mount it calls `POST /api/uploads/jobs/reconcile` and lists server jobs in `created/uploading/retrying/stalled/uploaded/finalizing`, showing a “Pending on the server” section with refresh and cancel.
 
 ### Browser flow — starting the upload
 1. `uploadV2Files` returns immediately if there is nothing to upload, then sets the store active.
 2. **Offline:** `canPersistFallback` checks `navigator.storage.estimate()` for 1.2× the batch size. If there is room, raw blobs go to Dexie and the batch returns `{ queued: true }`; if not, it throws a clear “not enough free storage” error instead of silently failing.
-3. **Online:** images are compressed with `compressImage` unless the device profile says save-data/low-end. The server job records the compressed size.
+3. **Online:** `prepareFile` runs only when original quality is **off** and the device profile allows compression. Otherwise the original `File` is used.
 4. Jobs are created in batches of ≤50 via `POST /api/uploads/jobs` (retried twice on transient errors). The response contains the server-assigned account, public ID, chunk plan, and a signature.
 5. Each job enters the image or video `PQueue`; concurrency is chosen from `deviceMemory`, `hardwareConcurrency`, `navigator.connection.effectiveType`, and `saveData`.
 6. Per-file stages: `queued → preparing → uploading → saving → done`, plus `processing` when Cloudinary has not finished and `error` only after automatic recovery fails.
 
+### Image quality policy (`mediaProcessing.ts`)
+- **Original quality on:** `compressImage(file, { preserveOriginal: true })` returns the source `File` unchanged. No resize, no format change, no re-encode; HEIC/HEIF, PNG, JPEG, WebP, video, etc. are uploaded as-is. Cloudinary accepts HEIC/HEIF as an input format; the UI delivery helpers request `f_jpg` only for display.
+- **Optimized (default):** images below 512 KB and GIF/SVG/AVIF pass through unchanged. Other photos are re-encoded to WebP with `initialQuality 0.92` (PNG 0.96), `maxSizeMB 6`, and a 4096 px ceiling, so normal 12 MP phone/camera photos keep every pixel. If the encoded file is bigger than the source, the source is kept.
+- **HEIC/HEIF:** decoded to **PNG** first (`heic2any`, lossless) and then encoded once to WebP, replacing the previous HEIC → JPEG (0.8) → WebP (0.8) double-lossy chain. If the browser cannot decode it, the original HEIC is uploaded and Cloudinary handles delivery conversion.
+- Legacy `UploadView` still converts HEIC at selection time (JPEG quality 0.95) because it shows an immediate thumbnail; it skips the conversion when original quality is on.
+
 ### Per-file upload and retry (`processJob` / `pushAsset`)
-- Single upload (<20 MB): `FormData` with `file`, `api_key`, `timestamp`, `signature`, `folder`, `public_id` → `https://api.cloudinary.com/v1_1/<cloud_name>/<resource_type>/upload`. `p-retry` retries 3× with exponential backoff; 4xx except 408/429 are not retried; abort is not retried.
-- Chunked (≥20 MB): slices 6 MB chunks and POSTs each with `X-Unique-Upload-Id` and `Content-Range`. The signature is refreshed if older than 50 minutes.
+- Single upload (<20 MB): `FormData` with `file`, `api_key`, `timestamp`, `signature`, `folder`, `public_id` → `https://api.cloudinary.com/v1_1/<cloud_name>/<resource_type>/upload`. `p-retry` retries 4× with exponential backoff, 20 s cap and jitter; 4xx except 408/429 are not retried; abort is not retried.
+- Chunked (≥20 MB): slices 6 MB chunks and POSTs each with `X-Unique-Upload-Id` and `Content-Range`. Each chunk gets the same 4-attempt retry policy. The signature is refreshed if older than 50 minutes.
 - Progress is monotonic; `bytesUploaded` is reported to the server at most every 2.5 s (or at completion).
+- If the device goes offline mid-batch, the next retry waits for the browser `online` event (up to 15 s per round) instead of spending attempts on a request that cannot succeed.
 - On failure the client reports `POST .../fail`. If the server re-routes a quota failure (`status: retrying` + new signature), the client continues with the new account/public ID for up to 3 rounds.
 - After Cloudinary accepts the bytes, `POST .../complete` asks the server to verify the asset. `409 ASSET_NOT_READY` is retried up to 6 times with backoff; if it is still processing, the item becomes `processing`/pending and the server sweeper finalizes it later.
 - If the tab closes, the File object is gone by design. The server job remains; the user re-selects the same file (matched by name/size/`clientId`) to resume, or the sweeper finalizes an upload that already reached Cloudinary. A failed item offers an explicit “choose file again” retry; there is no hidden indefinite browser-only queue.
@@ -985,6 +995,7 @@ Server: `backend/src/controllers/uploadJobController.js`, `backend/src/routes/up
 
 ### Legacy pipeline (kept for rollback)
 - `VITE_UPLOAD_V2=false` restores `UploadView` + `uploadEngine.ts` + `cloudinaryUpload.ts`.
+- The legacy view shows the same **Original quality** switch. `uploadFilesToCloudinary({ originalQuality })` passes the flag to `compressImage`; when omitted, the persisted preference is used (including uploads resumed from Dexie after a reload).
 - Legacy sign endpoints now use the storage pool (`pickAccountForUpload`) and preserve their response shapes.
 - Legacy chunk completion was fixed to use `apiUrl("/api/uploads/complete-chunked")`, `authHeaders(vaultId)`, and `getDeviceHeaders()`.
 - Legacy metadata save still goes through `POST /api/vaults/:vaultId/media`; it is idempotent and updates account counters.
@@ -992,6 +1003,8 @@ Server: `backend/src/controllers/uploadJobController.js`, `backend/src/routes/up
 
 ### UI feedback and edge cases
 - Per-file and aggregate progress, speed, ETA, pending-server section, retry/reselect, cancel job, and “still processing” messaging.
+- The Original quality switch is visible before a batch starts and disabled while a batch is active; changing it only affects uploads that have not started yet.
+- With original quality on, an upload can be several times larger and slower. HEIC keeps its original `.heic` bytes and stays downloadable as HEIC; the grid/preview request a JPEG render from Cloudinary for compatibility.
 - Closing is disabled while a batch is active.
 - Very large batches are bounded by 500 MB/file and device-aware concurrency; no ZIP-like in-memory concatenation is done.
 - Blobs are persisted only for the quota-gated offline fallback, not for every upload.
@@ -999,7 +1012,7 @@ Server: `backend/src/controllers/uploadJobController.js`, `backend/src/routes/up
 - If the session expires, jobs fail with 401; re-unlock and re-select the file. Server-side jobs are still visible in the admin Jobs panel.
 - `@tanstack/react-virtual` is **not** installed; the list is a lightweight custom fixed-row implementation.
 
-**Code:** Appendix A.10 (`uploadV2Engine.ts`, `uploadV2Store.ts`, `deviceProfile.ts`, `thumbnailQueue.ts`, `uploadConfig.ts`, legacy engine/store), A.6 (`uploadJobController.js`, `uploadController.js`), A.7 (`uploadJobService.js`, `storageRouter.js`, `sweeper.js`), A.12 (`UploadViewV2.tsx`, `UploadView.tsx`), A.11 (`useVaultActions.ts`).
+**Code:** Appendix A.10 (`uploadV2Engine.ts`, `uploadV2Store.ts`, `deviceProfile.ts`, `thumbnailQueue.ts`, `uploadConfig.ts`, `mediaProcessing.ts`, `uploadPreferences.ts`, legacy engine/store), A.6 (`uploadJobController.js`, `uploadController.js`), A.7 (`uploadJobService.js`, `storageRouter.js`, `sweeper.js`), A.12 (`UploadViewV2.tsx`, `UploadView.tsx`, `UploadQualityToggle.tsx`), A.11 (`useVaultActions.ts`).
 
 ---
 
@@ -1833,6 +1846,7 @@ Use this every time you touch the project.
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 2.1.0 | 2026-10-30 | Upload quality controls: added a persisted **Original quality** toggle (off by default) to both upload views and threaded it through Upload v2 + legacy engines so files upload byte-for-byte (full resolution, original format, HEIC stays HEIC). Rewrote image preparation in `mediaProcessing.ts`: WebP quality raised from 0.8/1920 px/1 MB to 0.92 (PNG 0.96)/4096 px/6 MB, small files and GIF/SVG/AVIF pass through, HEIC now decodes losslessly to PNG instead of JPEG 0.8, and the source is kept whenever re-encoding would grow the file. Strengthened upload retries (4 attempts with jitter, offline `online` wait). Added `uploadPreferences.ts`, `UploadQualityToggle.tsx`; updated docs/appendix/change log. |
 | 2.0.0 | 2026-10-27 | Major additive upgrade: multi-account Cloudinary storage pool with encrypted credentials and migration; archive-on-delete (authenticated Cloudinary delivery, `ArchivedMedia`, requests/grants/restore) and soft-destroy; Upload System v2 (durable `UploadJob`s, server verification, device-aware queues, retries, sweeper); memory-only admin console with server-side sessions, re-auth, storage/vault/archive/job/DB/audit panels; optional env/feature flags; Docker entrypoint/port fixed; Vercel cron sweep; PWA admin/signed-URL exclusions; no-destroy guardrail; docs/README/appendix updated. Legacy endpoints and response shapes preserved. |
 | 1.0.0 | 2026-10-27 | Initial complete project documentation: architecture, data model, API reference, 18 feature deep-dives, known gaps, backlog, change checklist, and full source appendix. |
 
@@ -1939,15 +1953,17 @@ Every file embedded below, with its current line count. Regenerate after adding/
 | A.9 | `frontend/src/lib/utils.ts` | 6 | 172 | ts |
 | A.10 | `frontend/src/lib/upload/uploadEngine.ts` | 469 | 13727 | ts |
 | A.10 | `frontend/src/lib/upload/offlineUploadStore.ts` | 89 | 2159 | ts |
-| A.10 | `frontend/src/lib/cloudinaryUpload.ts` | 314 | 8633 | ts |
+| A.10 | `frontend/src/lib/cloudinaryUpload.ts` | 295 | 8262 | ts |
 | A.10 | `frontend/src/hooks/useCloudinaryUpload.ts` | 77 | 2290 | ts |
-| A.10 | `frontend/src/components/vault/UploadView.tsx` | 311 | 14132 | tsx |
+| A.10 | `frontend/src/components/vault/UploadView.tsx` | 329 | 15072 | tsx |
 | A.10 | `frontend/src/lib/upload/uploadConfig.ts` | 5 | 223 | ts |
 | A.10 | `frontend/src/lib/upload/v2/deviceProfile.ts` | 87 | 2687 | ts |
-| A.10 | `frontend/src/lib/upload/v2/thumbnailQueue.ts` | 92 | 2912 | ts |
+| A.10 | `frontend/src/lib/upload/v2/thumbnailQueue.ts` | 119 | 3857 | ts |
 | A.10 | `frontend/src/lib/upload/v2/uploadV2Store.ts` | 216 | 6082 | ts |
-| A.10 | `frontend/src/lib/upload/v2/uploadV2Engine.ts` | 780 | 24065 | ts |
-| A.11 | `frontend/src/hooks/useVaultActions.ts` | 230 | 7181 | ts |
+| A.10 | `frontend/src/lib/upload/v2/uploadV2Engine.ts` | 845 | 26426 | ts |
+| A.10 | `frontend/src/lib/upload/mediaProcessing.ts` | 109 | 4146 | ts |
+| A.10 | `frontend/src/lib/upload/uploadPreferences.ts` | 68 | 1975 | ts |
+| A.11 | `frontend/src/hooks/useVaultActions.ts` | 232 | 7312 | ts |
 | A.11 | `frontend/src/hooks/useVaultExport.ts` | 56 | 1980 | ts |
 | A.11 | `frontend/src/hooks/useIntersectionObserver.ts` | 30 | 706 | ts |
 | A.11 | `frontend/src/hooks/use-mobile.tsx` | 19 | 584 | tsx |
@@ -1957,11 +1973,11 @@ Every file embedded below, with its current line count. Regenerate after adding/
 | A.12 | `frontend/src/components/vault/CreateVaultView.tsx` | 252 | 12027 | tsx |
 | A.12 | `frontend/src/components/vault/AccessVaultView.tsx` | 323 | 14097 | tsx |
 | A.12 | `frontend/src/components/vault/SharedVaultView.tsx` | 240 | 10317 | tsx |
-| A.12 | `frontend/src/components/vault/VaultInteriorView.tsx` | 595 | 22760 | tsx |
+| A.12 | `frontend/src/components/vault/VaultInteriorView.tsx` | 664 | 24977 | tsx |
 | A.12 | `frontend/src/components/vault/VaultSettingsView.tsx` | 353 | 14857 | tsx |
 | A.12 | `frontend/src/components/vault/VaultLogsView.tsx` | 611 | 26660 | tsx |
 | A.12 | `frontend/src/components/vault/VaultToolbar.tsx` | 199 | 8041 | tsx |
-| A.12 | `frontend/src/components/vault/MediaGrid.tsx` | 179 | 7584 | tsx |
+| A.12 | `frontend/src/components/vault/MediaGrid.tsx` | 399 | 12718 | tsx |
 | A.12 | `frontend/src/components/vault/MediaPreview.tsx` | 324 | 12218 | tsx |
 | A.12 | `frontend/src/components/vault/mediaThumbs.tsx` | 126 | 4138 | tsx |
 | A.12 | `frontend/src/components/vault/ShareDrawer.tsx` | 285 | 12997 | tsx |
@@ -1975,8 +1991,9 @@ Every file embedded below, with its current line count. Regenerate after adding/
 | A.12 | `frontend/src/components/vault/DangerConfirmDialog.tsx` | 202 | 7894 | tsx |
 | A.12 | `frontend/src/components/vault/Skeletons.tsx` | 264 | 9332 | tsx |
 | A.12 | `frontend/src/components/vault/Toast.tsx` | 66 | 1999 | tsx |
-| A.12 | `frontend/src/components/vault/UploadViewV2.tsx` | 504 | 19051 | tsx |
+| A.12 | `frontend/src/components/vault/UploadViewV2.tsx` | 498 | 19355 | tsx |
 | A.12 | `frontend/src/components/vault/ArchiveView.tsx` | 397 | 16840 | tsx |
+| A.12 | `frontend/src/components/vault/UploadQualityToggle.tsx` | 51 | 1936 | tsx |
 | A.13 | `frontend/index.html` | 26 | 1182 | html |
 | A.13 | `frontend/src/index.css` | 127 | 4033 | css |
 | A.13 | `frontend/src/App.css` | 184 | 2891 | css |
@@ -2009,7 +2026,7 @@ Every file embedded below, with its current line count. Regenerate after adding/
 | A.15 | `frontend/src/admin/panels/DatabasePanel.tsx` | 176 | 8333 | tsx |
 | A.15 | `frontend/src/admin/panels/AuditPanel.tsx` | 150 | 6036 | tsx |
 
-**Totals:** 158 files, 25233 lines, 871874 bytes.
+**Totals:** 161 files, 25837 lines, 891592 bytes.
 
 ---
 
@@ -14030,8 +14047,9 @@ export async function clearQueuedUploads(vaultId?: string): Promise<void> {
 
 #### `frontend/src/lib/cloudinaryUpload.ts`
 ````ts
-import * as Compression from "browser-image-compression";
 import { api, type UploadSignatureResponse } from "./api";
+import { compressImage } from "./upload/mediaProcessing";
+import { getOriginalQualityPreference } from "./upload/uploadPreferences";
 import {
   enqueueUpload,
   getQueueStats,
@@ -14051,7 +14069,7 @@ import {
   removeQueuedUpload,
 } from "./upload/offlineUploadStore";
 
-const MAX_DIMENSION = 1920;
+export { compressImage };
 
 export type { UploadProgress, UploadStage, UploadResult };
 
@@ -14074,6 +14092,8 @@ export interface UploadProgressCallback {
 export interface UploadBatchOptions {
   files: File[];
   vaultId: string;
+  /** Upload the original bytes without compression or format conversion. */
+  originalQuality?: boolean;
   onProgress?: UploadProgressCallback;
   onFileComplete?: (media: UploadedMedia, fileIndex: number) => void | Promise<void>;
   signal?: AbortSignal;
@@ -14085,36 +14105,12 @@ export interface UploadBatchResult {
   aborted: boolean;
 }
 
-export async function compressImage(file: File): Promise<File> {
-  if (!file.type.startsWith("image/") || file.type === "image/gif") {
-    return file;
-  }
-
-  try {
-    const compressed = await Compression.default(file, {
-      maxSizeMB: 1,
-      maxWidthOrHeight: MAX_DIMENSION,
-      useWebWorker: true,
-      fileType: "image/webp",
-      initialQuality: 0.8,
-    });
-    return new File([compressed], file.name.replace(/\.[^.]+$/, ".webp"), {
-      type: "image/webp",
-      lastModified: file.lastModified,
-    });
-  } catch (error) {
-    console.warn("Image compression failed; uploading original", error);
-    return file;
-  }
-}
-
 function toTaskParams(response: UploadSignatureResponse): UploadTaskParams {
   return {
     signature: response.signature,
     timestamp: response.timestamp,
     api_key: response.api_key,
     cloud_name: response.cloud_name,
-    folder: response.folder,
     resource_type: response.resource_type,
     public_id: response.public_id,
     chunked: response.chunked,
@@ -14130,6 +14126,7 @@ async function uploadOne(
   taskId: string,
   onProgress: UploadProgressCallback | undefined,
   signal: AbortSignal,
+  originalQuality = getOriginalQualityPreference(),
 ): Promise<UploadedMedia> {
   const isVideo = file.type.startsWith("video/");
   const resourceType = isVideo ? "video" : "image";
@@ -14140,17 +14137,17 @@ async function uploadOne(
     percentage: 0,
   });
 
-  const compressedFile = await compressImage(file);
+  const preparedFile = await compressImage(file, { preserveOriginal: originalQuality });
 
-  await persistQueuedUpload(compressedFile, vaultId, taskId);
+  await persistQueuedUpload(preparedFile, vaultId, taskId);
 
   let baseParams: UploadTaskParams | null = null;
 
   const getParams = async (): Promise<UploadTaskParams> => {
     const response = await api.getUploadSignature({
       vaultId,
-      fileName: compressedFile.name,
-      fileSize: compressedFile.size,
+      fileName: preparedFile.name,
+      fileSize: preparedFile.size,
       resourceType,
     });
     baseParams = toTaskParams(response);
@@ -14167,7 +14164,7 @@ async function uploadOne(
       publicId: baseParams.public_id,
       chunkIndex,
       totalChunks,
-      fileSize: compressedFile.size,
+      fileSize: preparedFile.size,
       resourceType,
     });
     return toTaskParams(response);
@@ -14175,7 +14172,7 @@ async function uploadOne(
 
   return new Promise<UploadedMedia>((resolve, reject) => {
     enqueueUpload({
-      file: compressedFile,
+      file: preparedFile,
       vaultId,
       taskId,
       getParams,
@@ -14183,12 +14180,12 @@ async function uploadOne(
       onProgress: (stage, progress) => onProgress?.(fileIndex, stage, progress),
       onComplete: async (result) => {
         try {
-          const duration = isVideo ? await getVideoDuration(compressedFile) : undefined;
+          const duration = isVideo ? await getVideoDuration(preparedFile) : undefined;
           const media: UploadedMedia = {
             id: crypto.randomUUID(),
             type: isVideo ? "video" : "image",
             name: file.name,
-            size: formatBytes(compressedFile.size),
+            size: formatBytes(preparedFile.size),
             date: new Date().toISOString(),
             url: result.secure_url,
             public_id: result.public_id,
@@ -14205,7 +14202,7 @@ async function uploadOne(
         await incrementQueuedUploadAttempts(taskId).catch(() => undefined);
         onProgress?.(fileIndex, "error", {
           loaded: 0,
-          total: compressedFile.size,
+          total: preparedFile.size,
           percentage: 0,
         });
         reject(error);
@@ -14218,7 +14215,7 @@ async function uploadOne(
 export async function uploadFilesToCloudinary(
   options: UploadBatchOptions,
 ): Promise<UploadBatchResult> {
-  const { files, vaultId, onProgress, onFileComplete, signal } = options;
+  const { files, vaultId, originalQuality, onProgress, onFileComplete, signal } = options;
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener("abort", abort, { once: true });
@@ -14238,6 +14235,7 @@ export async function uploadFilesToCloudinary(
           taskId,
           onProgress,
           controller.signal,
+          originalQuality,
         );
         media.push(uploaded);
         await onFileComplete?.(uploaded, fileIndex);
@@ -14433,6 +14431,8 @@ import { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Upload, X, Check, FileImage, FileVideo } from 'lucide-react';
 import heic2any from 'heic2any';
 import type { UploadStage, UploadProgress } from '@/lib/upload/uploadEngine';
+import { useOriginalQualityPreference } from '@/lib/upload/uploadPreferences';
+import { UploadQualityToggle } from './UploadQualityToggle';
 
 type FileUploadState = 'idle' | 'queued' | 'preparing' | 'uploading' | 'saving' | 'done' | 'error';
 
@@ -14491,7 +14491,11 @@ function formatBytes(bytes: number): string {
 
 export function UploadView({ onClose, onUpload, initialFiles = [] }: {
   onClose: () => void;
-  onUpload: (files: File[], onProgress: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void) => Promise<{ failed: number }> | { failed: number } | void;
+  onUpload: (
+    files: File[],
+    onProgress: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
+    options?: { originalQuality?: boolean },
+  ) => Promise<{ failed: number }> | { failed: number } | void;
   initialFiles?: File[];
 }) {
   const [files, setFiles] = useState<File[]>([]);
@@ -14500,6 +14504,7 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
   const [dragging, setDragging] = useState(false);
   const [converting, setConverting] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [originalQuality, setOriginalQuality] = useOriginalQualityPreference();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = async (newFiles: FileList | null | File[]) => {
@@ -14510,9 +14515,13 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
 
     for (const file of array) {
       const ext = file.name.split('.').pop()?.toLowerCase();
-      if (ext === 'heic' || ext === 'heif') {
+      const isHeic = ext === 'heic' || ext === 'heif';
+      // Original quality uploads the HEIC bytes untouched; Cloudinary stores
+      // and converts them on delivery. Otherwise decode at the highest quality
+      // heic2any supports before the (separate) WebP optimization.
+      if (isHeic && !originalQuality) {
         try {
-          const blob = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.8 });
+          const blob = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.95 });
           const convertedBlob = Array.isArray(blob) ? blob[0] : blob;
           const newFile = new File([convertedBlob], file.name.replace(/\.(heic|heif)$/i, '.jpg'), { type: 'image/jpeg' });
           processedFiles.push(newFile);
@@ -14561,7 +14570,7 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
           };
           return next;
         });
-      });
+      }, { originalQuality });
       const failed = result?.failed ?? 0;
       if (failed > 0) {
         setUploadError(`${failed} file${failed === 1 ? '' : 's'} failed. The successful uploads were saved.`);
@@ -14589,9 +14598,9 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
   const aggregateEta = activeProgress.map(p => p.eta).find(Boolean);
 
   return (
-    <div className="flex flex-col h-screen bg-vault-bg">
-      <div className="flex items-center gap-3 px-4 h-14 border-b border-vault-border">
-        <button onClick={onClose} disabled={uploading} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors disabled:opacity-40">
+    <div className="flex flex-col h-dvh-app bg-vault-bg">
+      <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
+        <button onClick={onClose} disabled={uploading} className="flex h-11 w-11 items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors disabled:opacity-40">
           <ArrowLeft size={20} />
         </button>
         <span className="text-sm font-medium text-vault-text flex-1">Upload</span>
@@ -14612,25 +14621,32 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
         </div>
       )}
 
-      <div className="flex-1 flex flex-col px-4 pt-6 pb-6 overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-page pb-6 pt-6">
         {!uploading && (
-          <div
-            onDragOver={e => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={e => { e.preventDefault(); setDragging(false); void handleFiles(e.dataTransfer.files); }}
-            onClick={() => inputRef.current?.click()}
-            className={`border border-dashed p-10 text-center cursor-pointer transition-colors ${dragging ? 'border-vault-text bg-vault-elevated' : 'border-vault-border hover:border-vault-muted'
-              }`}
-          >
-            <Upload size={24} className="mx-auto text-vault-muted mb-3" />
-            <p className="text-sm text-vault-text">Drop files here or click to browse</p>
-            <p className="text-xs text-vault-muted mt-1">JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max</p>
-            <input ref={inputRef} type="file" multiple accept="image/*,video/*,.heic,.heif" className="hidden" onChange={e => void handleFiles(e.target.files)} />
-          </div>
+          <>
+            <UploadQualityToggle
+              enabled={originalQuality}
+              disabled={uploading}
+              onChange={setOriginalQuality}
+            />
+            <div
+              onDragOver={e => { e.preventDefault(); setDragging(true); }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={e => { e.preventDefault(); setDragging(false); void handleFiles(e.dataTransfer.files); }}
+              onClick={() => inputRef.current?.click()}
+              className={`mt-3 border border-dashed p-8 text-center cursor-pointer transition-colors ${dragging ? 'border-vault-text bg-vault-elevated' : 'border-vault-border hover:border-vault-muted'
+                }`}
+            >
+              <Upload size={24} className="mx-auto text-vault-muted mb-3" />
+              <p className="text-sm text-vault-text">Drop files here or click to browse</p>
+              <p className="text-xs text-vault-muted mt-1">JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max</p>
+              <input ref={inputRef} type="file" multiple accept="image/*,video/*,.heic,.heif" className="hidden" onChange={e => void handleFiles(e.target.files)} />
+            </div>
+          </>
         )}
 
         {files.length > 0 && (
-          <div className="mt-4 space-y-1.5">
+          <div className="mt-4 space-y-2">
             {files.map((f, idx) => {
               const prog = fileProgress[idx];
               const state: FileUploadState = prog?.state ?? 'idle';
@@ -14639,12 +14655,12 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
               const isVid = f.type.startsWith('video');
 
               return (
-                <div key={`${f.name}-${idx}`} className={`flex items-center gap-3 px-3 py-2.5 border transition-colors ${state === 'error' ? 'border-vault-danger/30 bg-vault-danger/5' :
+                <div key={`${f.name}-${idx}`} className={`flex min-h-14 items-center gap-3 border px-3 py-2 transition-colors ${state === 'error' ? 'border-vault-danger/30 bg-vault-danger/5' :
                   state === 'done' ? 'border-vault-success/20' :
                     'border-vault-border'
                   }`}>
                   {/* Thumbnail / type icon */}
-                  <div className="w-9 h-9 bg-vault-elevated flex items-center justify-center flex-shrink-0 overflow-hidden">
+                  <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center bg-vault-elevated flex items-center justify-center flex-shrink-0 overflow-hidden">
                     {isImg ? <ImageThumbPreview file={f} /> : isVid ? <VideoThumbPreview file={f} /> : <FileImage size={14} className="text-vault-muted" />}
                   </div>
 
@@ -14725,13 +14741,13 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
         )}
 
         <div className="mt-auto pt-5 flex gap-2">
-          <button onClick={onClose} disabled={uploading} className="flex-1 py-2.5 border border-vault-border text-vault-text text-sm hover:bg-vault-elevated transition-colors disabled:opacity-30">
+          <button onClick={onClose} disabled={uploading} className="min-h-11 flex-1 border border-vault-border px-4 py-2 text-sm text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-30">
             Cancel
           </button>
           <button
             onClick={handleUpload}
             disabled={files.length === 0 || uploading || converting}
-            className="flex-1 py-2.5 bg-vault-accent text-vault-bg text-sm font-medium disabled:opacity-30 hover:opacity-90 transition-opacity"
+            className="min-h-11 flex-1 bg-vault-accent px-4 py-2 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-30"
           >
             {converting ? 'Converting...' : uploading ? `Uploading ${globalPercent}%` : `Upload ${files.length} file${files.length !== 1 ? 's' : ''}`}
           </button>
@@ -14845,6 +14861,7 @@ export const deviceProfile = getDeviceProfile();
 #### `frontend/src/lib/upload/v2/thumbnailQueue.ts`
 ````ts
 import PQueue from "p-queue";
+import { decodeHeicLosslessly, isHeicFile } from "../mediaProcessing";
 import { deviceProfile } from "./deviceProfile";
 
 /**
@@ -14855,6 +14872,8 @@ import { deviceProfile } from "./deviceProfile";
 const queue = new PQueue({ concurrency: deviceProfile.thumbnailConcurrency });
 
 const THUMB_SIZE = 128;
+/** Decode target before cropping; keeps a 12MP photo from filling memory. */
+const DECODE_MAX = THUMB_SIZE * 3;
 
 function canvasThumb(source: CanvasImageSource, width: number, height: number): string | null {
   try {
@@ -14874,7 +14893,31 @@ function canvasThumb(source: CanvasImageSource, width: number, height: number): 
   }
 }
 
-function imageThumbnail(file: File): Promise<string | null> {
+/**
+ * Decode straight to a small bitmap when the browser supports it. `new Image()`
+ * decodes the full-resolution file on the main thread, which is what made
+ * selecting 50 photos stall the tab.
+ */
+async function imageThumbnail(file: File): Promise<string | null> {
+  // Chrome/Firefox cannot decode HEIC, so decode it losslessly to PNG first.
+  if (isHeicFile(file)) {
+    file = await decodeHeicLosslessly(file);
+  }
+
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file, {
+        resizeWidth: DECODE_MAX,
+        resizeQuality: "low",
+      });
+      const thumb = canvasThumb(bitmap, bitmap.width, bitmap.height);
+      bitmap.close?.();
+      if (thumb) return thumb;
+    } catch {
+      // Fall through to the <img> path (Safari/older engines).
+    }
+  }
+
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const image = new Image();
@@ -15170,7 +15213,8 @@ import {
   type UploadProgress,
   type UploadStage,
 } from "../uploadEngine";
-import { compressImage } from "../../cloudinaryUpload";
+import { compressImage } from "../mediaProcessing";
+import { getOriginalQualityPreference } from "../uploadPreferences";
 import {
   persistQueuedUpload,
   requestPersistentStorage,
@@ -15183,12 +15227,29 @@ const CHUNK_SIZE = 6 * 1024 * 1024;
 const SINGLE_UPLOAD_THRESHOLD = 20 * 1024 * 1024;
 const SIGNATURE_REFRESH_AFTER_MS = 50 * 60 * 1000;
 
+/** Network retries are intentionally generous: original-quality files are
+ * large and a flaky mobile connection should not force a manual re-select. */
+const NETWORK_RETRY = {
+  retries: 4,
+  factor: 2,
+  minTimeout: 1200,
+  maxTimeout: 20000,
+  randomize: true,
+} as const;
+
 const imageQueue = new PQueue({ concurrency: deviceProfile.imageConcurrency });
 const videoQueue = new PQueue({ concurrency: deviceProfile.videoConcurrency });
+/** Image compression is CPU-bound, so it gets its own small queue. */
+const prepareQueue = new PQueue({ concurrency: 2 });
 
 export interface UploadV2Options {
   vaultId: string;
   files: File[];
+  /**
+   * Upload the untouched original bytes (full resolution, original format).
+   * Defaults to the persisted upload preference.
+   */
+  originalQuality?: boolean;
   /** Retry an existing item instead of creating a new one. */
   retryClientId?: string;
   onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void;
@@ -15241,6 +15302,35 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
       window.clearTimeout(timer);
       reject(new DOMException("Upload aborted", "AbortError"));
     };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * While the device is offline, wait for the `online` event (bounded by
+ * `timeoutMs`) instead of burning retries on requests that cannot succeed.
+ */
+function waitForOnline(signal: AbortSignal, timeoutMs = 15000): Promise<void> {
+  if (typeof navigator === "undefined" || navigator.onLine) return Promise.resolve();
+
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(finish, timeoutMs);
+
+    function cleanup() {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", finish);
+      signal.removeEventListener("abort", onAbort);
+    }
+    function finish() {
+      cleanup();
+      resolve();
+    }
+    function onAbort() {
+      cleanup();
+      reject(new DOMException("Upload aborted", "AbortError"));
+    }
+
+    window.addEventListener("online", finish, { once: true });
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }
@@ -15380,7 +15470,10 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
     }
   };
 
-  const chunked = job.chunked && (file.size > SINGLE_UPLOAD_THRESHOLD || job.totalChunks > 1);
+  // Decide from the bytes actually being uploaded: a retry may switch from an
+  // optimized file to the (larger) original in "Original quality" mode while
+  // reusing the same server job.
+  const chunked = file.size > SINGLE_UPLOAD_THRESHOLD;
 
   if (!chunked) {
     const formData = new FormData();
@@ -15388,7 +15481,6 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
     formData.append("api_key", signature.api_key);
     formData.append("timestamp", String(signature.timestamp));
     formData.append("signature", signature.signature);
-    formData.append("folder", signature.folder);
     formData.append("public_id", signature.public_id);
 
     return pRetry(
@@ -15401,10 +15493,7 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
           signal,
         ),
       {
-        retries: 3,
-        factor: 2,
-        minTimeout: 1000,
-        maxTimeout: 12000,
+        ...NETWORK_RETRY,
         onFailedAttempt: (error) => {
           if (signal.aborted || !isRetryable(error)) throw error;
         },
@@ -15424,7 +15513,6 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
     formData.append("api_key", signature.api_key);
     formData.append("timestamp", String(signature.timestamp));
     formData.append("signature", signature.signature);
-    formData.append("folder", signature.folder);
     formData.append("public_id", signature.public_id);
 
     lastResponse = await pRetry(
@@ -15440,10 +15528,7 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
           signal,
         ),
       {
-        retries: 3,
-        factor: 2,
-        minTimeout: 1000,
-        maxTimeout: 12000,
+        ...NETWORK_RETRY,
         onFailedAttempt: (error) => {
           if (signal.aborted || !isRetryable(error)) throw error;
         },
@@ -15639,7 +15724,11 @@ async function processJob({
       }
 
       if (isRetryable(lastError) && round < 2) {
-        await sleep(1200 * (round + 1), signal);
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          await waitForOnline(signal);
+        } else {
+          await sleep(1200 * (round + 1), signal);
+        }
         continue;
       }
 
@@ -15736,9 +15825,9 @@ function entriesForFiles(vaultId: string, files: File[], retryClientId?: string)
   return entries.filter((entry): entry is Entry => Boolean(entry));
 }
 
-async function prepareFile(file: File): Promise<File> {
+async function prepareFile(file: File, originalQuality: boolean): Promise<File> {
+  if (originalQuality) return file;
   if (!deviceProfile.compressImages) return file;
-  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
   return compressImage(file);
 }
 
@@ -15752,6 +15841,7 @@ async function prepareFile(file: File): Promise<File> {
  */
 export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2Result> {
   const { vaultId, files, retryClientId, onProgress, onFileComplete } = options;
+  const originalQuality = options.originalQuality ?? getOriginalQualityPreference();
   const controller = new AbortController();
   const abort = () => controller.abort();
   options.signal?.addEventListener("abort", abort, { once: true });
@@ -15783,12 +15873,32 @@ export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2R
     }
 
     // Compress images before asking the server for a job, so the job records
-    // the size that will actually be uploaded.
-    const prepared: Entry[] = [];
-    for (const entry of entries) {
-      assertNotAborted(signal);
-      const file = await prepareFile(entry.file);
-      prepared.push({ ...entry, file });
+    // the size that will actually be uploaded. In original-quality mode the
+    // files bypass this queue entirely and are uploaded byte-for-byte. Two at
+    // a time keeps the CPU busy without freezing the tab, and results are
+    // written by index so the server still receives the files in the order the
+    // user picked them.
+    let prepared: Entry[];
+    if (originalQuality) {
+      prepared = entries;
+    } else {
+      const preparedByIndex = new Array<Entry>(entries.length);
+      try {
+        await Promise.all(
+          entries.map((entry, index) =>
+            prepareQueue.add(async () => {
+              assertNotAborted(signal);
+              const file = await prepareFile(entry.file, originalQuality);
+              assertNotAborted(signal);
+              preparedByIndex[index] = { ...entry, file };
+            }),
+          ),
+        );
+      } catch (error) {
+        prepareQueue.clear();
+        throw error;
+      }
+      prepared = preparedByIndex;
     }
 
     const batchId = uuid();
@@ -15818,10 +15928,8 @@ export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2R
             files: slice,
           }),
         {
+          ...NETWORK_RETRY,
           retries: 2,
-          factor: 2,
-          minTimeout: 1000,
-          maxTimeout: 6000,
           onFailedAttempt: (error) => {
             if (signal.aborted || !isRetryable(error)) throw error;
           },
@@ -15943,6 +16051,191 @@ export async function cancelUploadV2Job(vaultId: string, jobId: string): Promise
 ````
 
 ---
+
+#### `frontend/src/lib/upload/mediaProcessing.ts`
+````ts
+import * as Compression from "browser-image-compression";
+import heic2any from "heic2any";
+
+/**
+ * Client-side media preparation shared by both upload pipelines.
+ *
+ * Two modes are supported:
+ *  - Optimized (default): photos are re-encoded to WebP for fast uploads. The
+ *    quality floor is deliberately high (0.92 initial, 4096 px ceiling) so the
+ *    result is visually indistinguishable for normal phone/camera photos. HEIC
+ *    is decoded to PNG first, which is lossless, so the only lossy step is the
+ *    final WebP encode instead of HEIC → JPEG → WebP.
+ *  - Original: the file is returned byte-for-byte. Nothing is converted,
+ *    resized, renamed or re-encoded. This backs the "Original quality" toggle.
+ */
+
+const MAX_OUTPUT_MB = 6;
+const MAX_DIMENSION = 4096;
+const INITIAL_QUALITY = 0.92;
+const PNG_INITIAL_QUALITY = 0.96;
+/** Files this small are already fine; re-encoding them only removes quality. */
+const MIN_BYTES_TO_OPTIMIZE = 512 * 1024;
+/** Formats that are already efficient/animated; canvas re-encoding would hurt. */
+const PASSTHROUGH_TYPES = new Set(["image/gif", "image/svg+xml", "image/avif"]);
+const HEIC_NAME_RE = /\.(heic|heif)$/i;
+const HEIC_MIME_RE = /^image\/hei[cf]$/i;
+
+export interface ImageProcessingOptions {
+  /**
+   * Upload the untouched original bytes: no compression, no resizing and no
+   * format conversion (including HEIC). Used by the "Original quality" toggle.
+   */
+  preserveOriginal?: boolean;
+}
+
+export function isHeicFile(file: File): boolean {
+  return HEIC_MIME_RE.test(file.type) || HEIC_NAME_RE.test(file.name);
+}
+
+function renameExtension(name: string, extension: string): string {
+  return /\.[^./\\]+$/.test(name)
+    ? name.replace(/\.[^./\\]+$/, `.${extension}`)
+    : `${name}.${extension}`;
+}
+
+/**
+ * Decode HEIC/HEIF to PNG. PNG is lossless, so the decoded pixels reach the
+ * next encoder unchanged (a HEIC → JPEG step at quality 0.8 used to soften
+ * every photo before compression even started).
+ */
+export async function decodeHeicLosslessly(file: File): Promise<File> {
+  if (!isHeicFile(file)) return file;
+
+  try {
+    const converted = await heic2any({ blob: file, toType: "image/png" });
+    const blob = Array.isArray(converted) ? converted[0] : converted;
+    return new File([blob], renameExtension(file.name, "png"), {
+      type: "image/png",
+      lastModified: file.lastModified,
+    });
+  } catch (error) {
+    // Cloudinary can store HEIC/HEIF bytes as-is, so keep the original file
+    // instead of failing the upload on browsers without a decoder.
+    console.warn("HEIC conversion failed; uploading the original file", error);
+    return file;
+  }
+}
+
+/**
+ * Optimize a photo for upload, or return the original file when
+ * `preserveOriginal` is set.
+ */
+export async function compressImage(
+  file: File,
+  options: ImageProcessingOptions = {},
+): Promise<File> {
+  if (options.preserveOriginal) return file;
+  if (!file.type.startsWith("image/")) return file;
+  if (PASSTHROUGH_TYPES.has(file.type)) return file;
+
+  const source = isHeicFile(file) ? await decodeHeicLosslessly(file) : file;
+  // Decoding can fail on unsupported browsers; those files are uploaded as-is.
+  if (isHeicFile(source)) return source;
+  if (source.size <= MIN_BYTES_TO_OPTIMIZE) return source;
+
+  try {
+    const optimized = await Compression.default(source, {
+      maxSizeMB: MAX_OUTPUT_MB,
+      maxWidthOrHeight: MAX_DIMENSION,
+      useWebWorker: true,
+      fileType: "image/webp",
+      initialQuality: source.type === "image/png" ? PNG_INITIAL_QUALITY : INITIAL_QUALITY,
+      // Fewer quality drops while still honouring maxSizeMB.
+      maxIteration: 4,
+    });
+
+    // Never ship a "compressed" file that is bigger or has fewer pixels than
+    // the source. Keeping the source is always the safer quality trade-off.
+    if (!optimized || optimized.size >= source.size) return source;
+
+    return new File([optimized], renameExtension(source.name, "webp"), {
+      type: "image/webp",
+      lastModified: file.lastModified,
+    });
+  } catch (error) {
+    console.warn("Image optimization failed; uploading the original", error);
+    return source;
+  }
+}
+````
+
+#### `frontend/src/lib/upload/uploadPreferences.ts`
+````ts
+import { useCallback, useSyncExternalStore } from "react";
+
+/**
+ * Persistent upload quality preference.
+ *
+ * The default is optimized (compressed to WebP) because it keeps uploads fast.
+ * Users who need the exact original bytes can enable "Original quality" in the
+ * upload view; the choice is remembered per browser so a retry or an upload
+ * resumed after a reload keeps the same policy.
+ */
+
+const STORAGE_KEY = "media-vault-upload-original-quality";
+
+type Listener = (value: boolean) => void;
+const listeners = new Set<Listener>();
+
+export function getOriginalQualityPreference(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function setOriginalQualityPreference(value: boolean): void {
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, value ? "true" : "false");
+    } catch {
+      /* Private mode or a full quota: keep the in-memory listeners working. */
+    }
+  }
+  listeners.forEach((listener) => listener(value));
+}
+
+function subscribe(listener: Listener): () => void {
+  listeners.add(listener);
+
+  // Keep other tabs in sync with the same preference.
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== STORAGE_KEY) return;
+    listener(event.newValue === "true");
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", onStorage);
+  }
+
+  return () => {
+    listeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", onStorage);
+    }
+  };
+}
+
+export function useOriginalQualityPreference(): [boolean, (value: boolean) => void] {
+  const enabled = useSyncExternalStore(
+    subscribe,
+    getOriginalQualityPreference,
+    () => false,
+  );
+  const setEnabled = useCallback((value: boolean) => {
+    setOriginalQualityPreference(value);
+  }, []);
+
+  return [enabled, setEnabled];
+}
+````
 
 ### A.11 React Hooks
 
@@ -16101,7 +16394,7 @@ export function useVaultActions(vaultId: string) {
     async (
       files: File[],
       onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
-      options?: { retryClientId?: string },
+      options?: { retryClientId?: string; originalQuality?: boolean },
     ): Promise<{ failed: number; queued?: boolean; pending?: number }> => {
       if (uploadV2Enabled) {
         let commitChain: Promise<void> = Promise.resolve();
@@ -16109,6 +16402,7 @@ export function useVaultActions(vaultId: string) {
           vaultId,
           files,
           retryClientId: options?.retryClientId,
+          originalQuality: options?.originalQuality,
           onProgress,
           onFileComplete: (media) => {
             commitChain = commitChain.then(async () => {
@@ -16146,6 +16440,7 @@ export function useVaultActions(vaultId: string) {
       const result = await uploadFilesToCloudinary({
         files,
         vaultId,
+        originalQuality: options?.originalQuality,
         onProgress,
         onFileComplete: async (media) => {
           const updated = await api.addMediaToVault(vaultId, [media]);
@@ -17649,7 +17944,7 @@ function VaultInteriorContent({
     setSelected(new Set());
     setSelectMode(false);
     showToast('success', `${ids.length} item(s) moved to the secure archive`);
-  }, [onRemoveMedia, showToast]);
+  }, [onRemoveMedia, setSelected, showToast]);
 
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
 
@@ -17672,17 +17967,6 @@ function VaultInteriorContent({
   // Shared IDs from vault's shareConfig (source of truth for what's currently shared)
   const sharedIds = useMemo(() => vault.shareConfig?.sharedIds || [], [vault.shareConfig]);
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (previewIndex === null) return;
-      if (e.key === 'Escape') updatePreviewUrl(null);
-      if (e.key === 'ArrowRight' && previewIndex < filteredMedia.length - 1) updatePreviewUrl(previewIndex + 1);
-      if (e.key === 'ArrowLeft' && previewIndex > 0) updatePreviewUrl(previewIndex - 1);
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [previewIndex, filteredMedia.length, navigate, vaultId]);
-
   const toggleShareItem = useCallback((id: string) => {
     setShareSelection(prev => {
       const next = new Set(prev);
@@ -17697,13 +17981,76 @@ function VaultInteriorContent({
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      // Tapping the last selected item off leaves selection mode, matching
+      // native photo pickers. "Deselect all" in the bar keeps the mode open.
+      if (next.size === 0) setSelectMode(false);
       return next;
     });
   }, [setSelected]);
 
+  const startSelection = useCallback((id: string) => {
+    setSelectMode(true);
+    setSelected(new Set([id]));
+  }, [setSelected]);
+
+  const rangeSelect = useCallback((ids: string[]) => {
+    setSelectMode(true);
+    setSelected(new Set(ids));
+  }, [setSelected]);
+
+  const addToSelection = useCallback((id: string) => {
+    setSelected(prev => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, [setSelected]);
+
+  const selectAll = useCallback(() => {
+    setSelectMode(true);
+    setSelected(new Set(filteredMedia.map((item) => item.id)));
+  }, [filteredMedia, setSelected]);
+
+  const deselectAll = useCallback(() => {
+    setSelected(new Set());
+  }, [setSelected]);
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectMode(false);
+    setSelected(new Set());
+  }, [setSelected]);
+
+  // Desktop selection shortcuts: Ctrl/Cmd+A selects everything currently
+  // filtered; Escape leaves selection mode.
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable) return;
+      }
+      if (e.key === 'Escape' && selectMode) {
+        e.preventDefault();
+        exitSelectionMode();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && !previewIndex && !uploadView && !shareDrawerOpen && !shareSelectRoute && !menuOpen) {
+        e.preventDefault();
+        selectAll();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [selectMode, exitSelectionMode, selectAll, previewIndex, uploadView, shareDrawerOpen, shareSelectRoute, menuOpen]);
+
   if (uploadView) {
-    const handleUpload = async (files: File[], onProgress?: Parameters<typeof onUploadMedia>[1]) => {
-      const result = await onUploadMedia(files, onProgress);
+    const handleUpload = async (
+      files: File[],
+      onProgress?: Parameters<typeof onUploadMedia>[1],
+      options?: Parameters<typeof onUploadMedia>[2],
+    ) => {
+      const result = await onUploadMedia(files, onProgress, options);
       if (!result?.failed) {
         showToast(
           'success',
@@ -17793,7 +18140,7 @@ function VaultInteriorContent({
 
   return (
     <div
-      className="flex flex-col h-screen bg-vault-bg relative"
+      className="relative flex h-dvh-app flex-col bg-vault-bg"
       onDragOver={e => { e.preventDefault(); setIsDraggingGlobal(true); }}
       onDragLeave={e => {
         if (e.currentTarget === e.target) setIsDraggingGlobal(false);
@@ -17822,7 +18169,10 @@ function VaultInteriorContent({
         searchOpen={searchOpen}
         onToggleSearch={() => setSearchOpen(!searchOpen)}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={(value) => {
+          setSearchQuery(value);
+          if (selectMode) setSelected(new Set());
+        }}
         onUpload={() => setUploadView(true)}
         onRefresh={handleRefresh}
         refreshing={refreshing}
@@ -17833,29 +18183,44 @@ function VaultInteriorContent({
         onToggleTheme={() => { setTheme(theme === 'dark' ? 'light' : 'dark'); setMenuOpen(false); }}
         onOpenSettings={() => { navigate(settingsPath); setMenuOpen(false); }}
         filter={filter}
-        onFilterChange={setFilter}
+        onFilterChange={(next) => {
+          setFilter(next);
+          if (selectMode) setSelected(new Set());
+        }}
         filterTabs={filterTabs}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         selectMode={selectMode}
         onToggleSelectMode={() => { setSelectMode(!selectMode); setSelected(new Set()); }}
+        selectedCount={selected.size}
+        totalCount={filteredMedia.length}
+        onSelectAll={selectAll}
+        onDeselectAll={deselectAll}
+        onStarSelected={() => {
+          selected.forEach((id) => {
+            const item = vault.media.find((entry) => entry.id === id);
+            if (item && !item.starred) void toggleStar(id);
+          });
+          setSelected(new Set());
+        }}
+        onRemoveSelected={() => setConfirmBulkDelete(true)}
       />
 
-      <div className="flex-1 overflow-y-auto">
+      <div className={`flex-1 overflow-y-auto overscroll-contain ${shareSelectRoute ? 'pb-16' : ''}`}>
         {shareSelectRoute && (
-          <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-vault-border bg-vault-surface/95 px-4 py-3 backdrop-blur">
-            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center bg-vault-accent/10 text-vault-accent">
+          <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-vault-border bg-vault-surface/95 px-page py-3 backdrop-blur">
+            <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center bg-vault-accent/10 text-vault-accent">
               <Share2 size={17} />
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-vault-text">Select media to share</p>
-              <p className="truncate text-[10px] text-vault-muted">
+              <p className="mt-1 truncate text-[10px] text-vault-muted">
                 Only checked items will be visible through the public link.
               </p>
             </div>
             <button
               onClick={() => navigate(sharePath)}
-              className="flex items-center gap-1.5 border border-vault-border px-2.5 py-1.5 text-[10px] font-medium text-vault-text transition-colors hover:bg-vault-elevated"
+              className="flex min-h-11 flex-shrink-0 items-center gap-2 border border-vault-border px-3 text-[10px] font-medium text-vault-text transition-colors hover:bg-vault-elevated"
             >
               <ArrowLeft size={12} />
               Share settings
@@ -17873,6 +18238,9 @@ function VaultInteriorContent({
           selectMode={selectMode && !shareSelectRoute}
           selected={selected}
           onToggleSelectItem={toggleSelectItem}
+          onStartSelection={startSelection}
+          onRangeSelect={rangeSelect}
+          onAddToSelection={addToSelection}
           onPreview={updatePreviewUrl}
           onToggleStar={toggleStar}
           onUpload={() => setUploadView(true)}
@@ -17880,10 +18248,6 @@ function VaultInteriorContent({
       </div>
 
       <SelectionBar
-        selectMode={selectMode && !shareSelectRoute}
-        selectedCount={selected.size}
-        onStarSelected={() => { selected.forEach(id => { void toggleStar(id); }); setSelected(new Set()); }}
-        onRemoveSelected={() => setConfirmBulkDelete(true)}
         shareMode={shareSelectRoute ? 'selected' : 'full'}
         shareSelectionCount={shareSelection.size}
         shareSaving={shareAction === 'save'}
@@ -19104,9 +19468,11 @@ export function VaultToolbar({
 
 #### `frontend/src/components/vault/MediaGrid.tsx`
 ````tsx
-import { Star, Play, CheckSquare, Square } from 'lucide-react';
+import { memo, useCallback, useMemo, useRef } from 'react';
+import { Star, Play, Check } from 'lucide-react';
 import { VaultImage, VaultVideoThumb } from './mediaThumbs';
 import { isImageMedia, isVideoMedia } from './mediaType';
+import { useLongPress } from '@/hooks/use-long-press';
 import type { MediaItem, ViewMode } from './types';
 
 interface MediaGridProps {
@@ -19122,6 +19488,12 @@ interface MediaGridProps {
   selectMode: boolean;
   selected: Set<string>;
   onToggleSelectItem: (id: string) => void;
+  /** Enter selection mode with a single item selected (long press / ctrl-click). */
+  onStartSelection: (id: string) => void;
+  /** Replace the selection with a range (shift-click). */
+  onRangeSelect: (ids: string[]) => void;
+  /** Add one item to the current selection (drag-to-select). */
+  onAddToSelection: (id: string) => void;
 
   onPreview: (index: number) => void;
   onToggleStar: (id: string) => void;
@@ -19139,15 +19511,105 @@ export function MediaGrid({
   selectMode,
   selected,
   onToggleSelectItem,
+  onStartSelection,
+  onRangeSelect,
+  onAddToSelection,
   onPreview,
   onToggleStar,
   onUpload,
 }: MediaGridProps) {
+  // A Set keeps selection lookups O(1); the previous `includes()` per tile made
+  // multi-select quadratic with a few hundred items.
+  const sharedSet = useMemo(() => new Set(sharedIds), [sharedIds]);
+  const shareModeSelected = showShareCheckboxes && shareMode === 'selected';
+  const anchorRef = useRef<number | null>(null);
+  const dragRef = useRef<{ active: boolean; lastId: string | null }>({ active: false, lastId: null });
+
+  const startSelection = useCallback(
+    (id: string, index: number) => {
+      anchorRef.current = index;
+      dragRef.current = { active: true, lastId: id };
+      onStartSelection(id);
+    },
+    [onStartSelection],
+  );
+
+  const activate = useCallback(
+    (item: MediaItem, index: number, event?: React.MouseEvent | React.KeyboardEvent) => {
+      const multi = event && 'ctrlKey' in event && (event.ctrlKey || event.metaKey);
+      const range = event && 'shiftKey' in event && event.shiftKey;
+
+      if (showShareCheckboxes) {
+        onToggleShareItem(item.id);
+        return;
+      }
+
+      if (range && !showShareCheckboxes) {
+        const anchor = anchorRef.current ?? index;
+        const [from, to] = anchor <= index ? [anchor, index] : [index, anchor];
+        onRangeSelect(items.slice(from, to + 1).map((entry) => entry.id));
+        anchorRef.current = index;
+        return;
+      }
+
+      if (multi) {
+        anchorRef.current = index;
+        if (selectMode) onToggleSelectItem(item.id);
+        else onStartSelection(item.id);
+        return;
+      }
+
+      if (selectMode) {
+        anchorRef.current = index;
+        onToggleSelectItem(item.id);
+        return;
+      }
+
+      anchorRef.current = index;
+      onPreview(index);
+    },
+    [
+      items,
+      onPreview,
+      onRangeSelect,
+      onStartSelection,
+      onToggleSelectItem,
+      onToggleShareItem,
+      selectMode,
+      showShareCheckboxes,
+    ],
+  );
+
+  const handleDragMove = (event: React.PointerEvent) => {
+    if (!dragRef.current.active) return;
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    const tile = target instanceof Element ? target.closest<HTMLElement>('[data-media-id]') : null;
+    const id = tile?.dataset.mediaId ?? null;
+    if (id && id !== dragRef.current.lastId) {
+      dragRef.current.lastId = id;
+      onAddToSelection(id);
+    }
+  };
+
+  const endDrag = () => {
+    dragRef.current = { active: false, lastId: null };
+  };
+
+  const containerHandlers = {
+    onPointerMove: handleDragMove,
+    onPointerUp: endDrag,
+    onPointerCancel: endDrag,
+    onPointerLeave: endDrag,
+  };
+
   if (items.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 px-4 text-center">
-        <p className="text-sm text-vault-muted mb-4">No media</p>
-        <button onClick={onUpload} className="px-4 py-2.5 bg-vault-accent text-vault-bg text-sm font-medium hover:opacity-90 transition-opacity">
+      <div className="flex flex-col items-center justify-center gap-4 px-page py-16 text-center">
+        <p className="text-sm text-vault-muted">No media</p>
+        <button
+          onClick={onUpload}
+          className="min-h-11 bg-vault-accent px-4 py-3 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90"
+        >
           Upload
         </button>
       </div>
@@ -19156,133 +19618,255 @@ export function MediaGrid({
 
   if (viewMode === 'grid') {
     return (
-      <div className="px-2 py-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-0.5">
-        {items.map((item, idx) => {
-          const isShared = sharedIds.includes(item.id);
-          const isSelectedForShare = showShareCheckboxes && shareMode === 'selected' && shareSelection.has(item.id);
-          const isInRegularSelectMode = selectMode && selected.has(item.id);
-
-          return (
-            <div
-              key={item.id}
-              className={`group relative cursor-pointer overflow-hidden ${
-                isInRegularSelectMode ? 'ring-2 ring-vault-accent ring-inset' : ''
-              } ${showShareCheckboxes && isSelectedForShare ? 'ring-2 ring-vault-accent ring-inset' : ''}`}
-              onClick={() => {
-                if (showShareCheckboxes) onToggleShareItem(item.id);
-                else if (selectMode) onToggleSelectItem(item.id);
-                else onPreview(idx);
-              }}
-            >
-              <div className="aspect-square relative bg-vault-elevated">
-                {isImageMedia(item) && item.url ? (
-                  <VaultImage media={item} className="w-full h-full object-cover" />
-                ) : isVideoMedia(item) && item.url ? (
-                  <>
-                    <VaultVideoThumb media={item} className="w-full h-full object-cover" />
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-8 h-8 rounded-full bg-black/50 flex items-center justify-center">
-                        <Play size={14} className="text-white ml-0.5" />
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    <Play size={20} className="text-vault-muted" />
-                  </div>
-                )}
-
-                {item.type === 'video' && item.duration && (
-                  <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 bg-black/70 text-white text-[10px] font-mono">{item.duration}</span>
-                )}
-                <button
-                  onClick={e => { e.stopPropagation(); onToggleStar(item.id); }}
-                  className="absolute top-1.5 right-1.5 w-7 h-7 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                >
-                  <Star size={14} className={item.starred ? 'fill-white text-white' : 'text-white/60'} />
-                </button>
-                {showShareCheckboxes && (
-                  <div className="absolute top-1.5 left-1.5">
-                    {isSelectedForShare ? <CheckSquare size={16} className="text-vault-accent" /> : <Square size={16} className="text-white/60" />}
-                  </div>
-                )}
-                {selectMode && !showShareCheckboxes && (
-                  <div className="absolute top-1.5 left-1.5">
-                    {isInRegularSelectMode ? <CheckSquare size={16} className="text-vault-accent" /> : <Square size={16} className="text-white/60" />}
-                  </div>
-                )}
-                {isShared && !showShareCheckboxes && (
-                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 bg-vault-success/90 text-white text-[9px] font-medium rounded">
-                    Shared
-                  </span>
-                )}
-              </div>
-            </div>
-          );
-        })}
+      <div
+        role="listbox"
+        aria-label="Media items"
+        aria-multiselectable
+        className="grid grid-cols-2 gap-2 px-page py-4 sm:grid-cols-3 lg:grid-cols-4"
+        {...containerHandlers}
+      >
+        {items.map((item, idx) => (
+          <GridTile
+            key={item.id}
+            item={item}
+            index={idx}
+            isShared={sharedSet.has(item.id)}
+            isSelectedForShare={shareModeSelected && shareSelection.has(item.id)}
+            isSelected={selectMode && !showShareCheckboxes && selected.has(item.id)}
+            selectMode={selectMode}
+            showShareCheckboxes={showShareCheckboxes}
+            onActivate={activate}
+            onLongPress={() => startSelection(item.id, idx)}
+            onToggleStar={onToggleStar}
+          />
+        ))}
       </div>
     );
   }
 
   return (
-    <div>
-      {items.map((item, idx) => {
-        const isShared = sharedIds.includes(item.id);
-        const isSelectedForShare = showShareCheckboxes && shareMode === 'selected' && shareSelection.has(item.id);
-        const isInRegularSelectMode = selectMode && selected.has(item.id);
-
-        return (
-          <div
-            key={item.id}
-            className={`flex items-center gap-3 px-4 py-3 border-b border-vault-border/40 cursor-pointer hover:bg-vault-elevated transition-colors ${
-              isInRegularSelectMode ? 'ring-2 ring-vault-accent ring-inset' : ''
-            } ${showShareCheckboxes && isSelectedForShare ? 'ring-2 ring-vault-accent ring-inset' : ''}`}
-            onClick={() => {
-              if (showShareCheckboxes) onToggleShareItem(item.id);
-              else if (selectMode) onToggleSelectItem(item.id);
-              else onPreview(idx);
-            }}
-          >
-            <div className="w-10 h-10 overflow-hidden bg-vault-elevated flex-shrink-0 relative">
-              {isImageMedia(item) && item.url ? (
-                <VaultImage media={item} className="w-full h-full object-cover" />
-              ) : isVideoMedia(item) && item.url ? (
-                <>
-                  <VaultVideoThumb media={item} className="w-full h-full object-cover" />
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/20">
-                    <Play size={10} className="text-white ml-0.5" />
-                  </div>
-                </>
-              ) : (
-                <div className="w-full h-full flex items-center justify-center"><Play size={14} className="text-vault-muted" /></div>
-              )}
-              {isSelectedForShare && (
-                <div className="absolute top-1 left-1">
-                  <CheckSquare size={14} className="text-vault-accent" />
-                </div>
-              )}
-              {isInRegularSelectMode && !showShareCheckboxes && (
-                <div className="absolute top-1 left-1">
-                  <CheckSquare size={14} className="text-vault-accent" />
-                </div>
-              )}
-              {isShared && !showShareCheckboxes && !isInRegularSelectMode && (
-                <span className="absolute bottom-1 left-1 px-1.5 py-0.5 bg-vault-success/90 text-white text-[8px] font-medium rounded">
-                  Shared
-                </span>
-              )}
-            </div>
-
-            <div className="flex-1 min-w-0">
-              <p className="text-sm text-vault-text truncate">{item.name}</p>
-              <p className="text-xs text-vault-muted">{item.size} · {item.date}</p>
-            </div>
-          </div>
-        );
-      })}
+    <div
+      role="listbox"
+      aria-label="Media items"
+      aria-multiselectable
+      className="px-page"
+      {...containerHandlers}
+    >
+      {items.map((item, idx) => (
+        <ListTile
+          key={item.id}
+          item={item}
+          index={idx}
+          isShared={sharedSet.has(item.id)}
+          isSelectedForShare={shareModeSelected && shareSelection.has(item.id)}
+          isSelected={selectMode && !showShareCheckboxes && selected.has(item.id)}
+          selectMode={selectMode}
+          showShareCheckboxes={showShareCheckboxes}
+          onActivate={activate}
+          onLongPress={() => startSelection(item.id, idx)}
+          onToggleStar={onToggleStar}
+        />
+      ))}
     </div>
   );
 }
+
+interface TileProps {
+  item: MediaItem;
+  index: number;
+  isShared: boolean;
+  isSelectedForShare: boolean;
+  isSelected: boolean;
+  selectMode: boolean;
+  showShareCheckboxes: boolean;
+  onActivate: (item: MediaItem, index: number, event?: React.MouseEvent | React.KeyboardEvent) => void;
+  onLongPress: () => void;
+  onToggleStar: (id: string) => void;
+}
+
+function SelectionBadge({ selected }: { selected: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={`pointer-events-none absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
+        selected
+          ? 'border-vault-accent bg-vault-accent text-vault-bg'
+          : 'border-white/70 bg-black/35 text-transparent'
+      }`}
+    >
+      <Check size={12} strokeWidth={3} />
+    </span>
+  );
+}
+
+const GridTile = memo(function GridTile({
+  item,
+  index,
+  isShared,
+  isSelectedForShare,
+  isSelected,
+  selectMode,
+  showShareCheckboxes,
+  onActivate,
+  onLongPress,
+  onToggleStar,
+}: TileProps) {
+  const { longPressHandlers, onClick, onKeyDown } = useLongPress({
+    onLongPress,
+    onActivate: (event) => onActivate(item, index, event),
+    disabled: showShareCheckboxes,
+  });
+  const selected = isSelected || isSelectedForShare;
+
+  return (
+    <div
+      role="option"
+      aria-selected={selected}
+      aria-label={item.name}
+      tabIndex={0}
+      data-media-id={item.id}
+      onClick={onClick}
+      onKeyDown={onKeyDown}
+      className={`media-surface group relative cursor-pointer select-none overflow-hidden outline-none transition-shadow ${
+        selected ? 'ring-2 ring-inset ring-vault-accent' : 'ring-1 ring-inset ring-transparent'
+      }`}
+      {...longPressHandlers}
+    >
+      <div className="relative aspect-square overflow-hidden bg-vault-elevated">
+        {isImageMedia(item) && item.url ? (
+          <VaultImage
+            media={item}
+            className="h-full w-full object-cover"
+            priority={index < 6}
+            width={480}
+          />
+        ) : isVideoMedia(item) && item.url ? (
+          <>
+            <VaultVideoThumb media={item} className="h-full w-full object-cover" width={480} />
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-black/50">
+                <Play size={14} className="ml-0.5 text-white" />
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="flex h-full w-full items-center justify-center">
+            <Play size={20} className="text-vault-muted" />
+          </div>
+        )}
+
+        {selected && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 bg-vault-accent/10 transition-opacity"
+          />
+        )}
+
+        {item.type === 'video' && item.duration && (
+          <span className="pointer-events-none absolute bottom-2 right-2 bg-black/70 px-2 py-1 font-mono text-[10px] text-white">
+            {item.duration}
+          </span>
+        )}
+
+        <button
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleStar(item.id);
+          }}
+          aria-label={item.starred ? 'Remove star' : 'Add star'}
+          className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center text-white transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+        >
+          <Star size={16} className={item.starred ? 'fill-white text-white' : 'text-white/70'} />
+        </button>
+
+        {(showShareCheckboxes || selectMode) && <SelectionBadge selected={selected} />}
+
+        {isShared && !showShareCheckboxes && (
+          <span className="pointer-events-none absolute bottom-2 left-2 bg-vault-success/90 px-2 py-1 text-[9px] font-medium text-white">
+            Shared
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});
+
+const ListTile = memo(function ListTile({
+  item,
+  index,
+  isShared,
+  isSelectedForShare,
+  isSelected,
+  showShareCheckboxes,
+  onActivate,
+  onLongPress,
+  onToggleStar,
+}: TileProps) {
+  const { longPressHandlers, onClick, onKeyDown } = useLongPress({
+    onLongPress,
+    onActivate: (event) => onActivate(item, index, event),
+    disabled: showShareCheckboxes,
+  });
+  const selected = isSelected || isSelectedForShare;
+
+  return (
+    <div
+      role="option"
+      aria-selected={selected}
+      aria-label={item.name}
+      tabIndex={0}
+      data-media-id={item.id}
+      onClick={onClick}
+      onKeyDown={onKeyDown}
+      className={`media-surface flex min-h-14 cursor-pointer select-none items-center gap-3 border-b border-vault-border/40 px-2 py-2 transition-colors outline-none hover:bg-vault-elevated ${
+        selected ? 'bg-vault-accent/10 ring-2 ring-inset ring-vault-accent' : ''
+      }`}
+      {...longPressHandlers}
+    >
+      <div className="relative h-12 w-12 flex-shrink-0 overflow-hidden bg-vault-elevated">
+        {isImageMedia(item) && item.url ? (
+          <VaultImage media={item} className="h-full w-full object-cover" width={160} sizes="48px" />
+        ) : isVideoMedia(item) && item.url ? (
+          <>
+            <VaultVideoThumb media={item} className="h-full w-full object-cover" width={160} />
+            <div className="absolute inset-0 flex items-center justify-center bg-black/20">
+              <Play size={10} className="ml-0.5 text-white" />
+            </div>
+          </>
+        ) : (
+          <div className="flex h-full w-full items-center justify-center">
+            <Play size={14} className="text-vault-muted" />
+          </div>
+        )}
+        {(isSelectedForShare || isSelected) && <SelectionBadge selected />}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm text-vault-text">{item.name}</p>
+        <p className="mt-1 truncate text-xs text-vault-muted">
+          {item.size} · {item.date}
+        </p>
+      </div>
+
+      <button
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleStar(item.id);
+        }}
+        aria-label={item.starred ? 'Remove star' : 'Add star'}
+        className="flex h-11 w-11 flex-shrink-0 items-center justify-center text-vault-muted transition-colors hover:text-vault-text"
+      >
+        <Star size={16} className={item.starred ? 'fill-current text-vault-accent' : ''} />
+      </button>
+
+      {isShared && !showShareCheckboxes && !isSelected && (
+        <span className="flex-shrink-0 bg-vault-success/90 px-2 py-1 text-[9px] font-medium text-white">
+          Shared
+        </span>
+      )}
+    </div>
+  );
+});
 ````
 
 #### `frontend/src/components/vault/MediaPreview.tsx`
@@ -21322,11 +21906,12 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import heic2any from "heic2any";
 import { api, type UploadJob } from "@/lib/api";
 import { formatBytes, type UploadProgress, type UploadStage } from "@/lib/upload/uploadEngine";
+import { useOriginalQualityPreference } from "@/lib/upload/uploadPreferences";
 import { useUploadV2Store, type UploadV2Item } from "@/lib/upload/v2/uploadV2Store";
 import { cancelUploadV2Job } from "@/lib/upload/v2/uploadV2Engine";
+import { UploadQualityToggle } from "./UploadQualityToggle";
 
 export type UploadV2ResultSummary = {
   failed: number;
@@ -21340,7 +21925,7 @@ interface UploadViewV2Props {
   onUpload: (
     files: File[],
     onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
-    options?: { retryClientId?: string },
+    options?: { retryClientId?: string; originalQuality?: boolean },
   ) => Promise<UploadV2ResultSummary | void> | UploadV2ResultSummary | void;
   initialFiles?: File[];
 }
@@ -21381,12 +21966,12 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
   const clear = useUploadV2Store((state) => state.clear);
 
   const [uploading, setUploading] = useState(false);
-  const [converting, setConverting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingJobs, setPendingJobs] = useState<UploadJob[]>([]);
   const [retryTarget, setRetryTarget] = useState<string | null>(null);
+  const [originalQuality, setOriginalQuality] = useOriginalQualityPreference();
 
   const inputRef = useRef<HTMLInputElement>(null);
   const retryInputRef = useRef<HTMLInputElement>(null);
@@ -21407,40 +21992,17 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
     }
   }, [vaultId]);
 
-  const prepareFiles = useCallback(async (incoming: FileList | File[] | null) => {
+  const prepareFiles = useCallback((incoming: FileList | File[] | null) => {
     if (!incoming) return [];
-    const array = Array.isArray(incoming) ? incoming : Array.from(incoming);
-    const processed: File[] = [];
-    setConverting(true);
-    try {
-      for (const file of array) {
-        const ext = file.name.split(".").pop()?.toLowerCase();
-        if (ext === "heic" || ext === "heif") {
-          try {
-            const blob = await heic2any({ blob: file, toType: "image/jpeg", quality: 0.8 });
-            const converted = Array.isArray(blob) ? blob[0] : blob;
-            processed.push(
-              new File([converted], file.name.replace(/\.(heic|heif)$/i, ".jpg"), {
-                type: "image/jpeg",
-                lastModified: file.lastModified,
-              }),
-            );
-          } catch {
-            processed.push(file);
-          }
-        } else {
-          processed.push(file);
-        }
-      }
-    } finally {
-      setConverting(false);
-    }
-    return processed;
+    // HEIC conversion and image optimization now happen at upload time
+    // (`prepareFile`), so toggling "Original quality" applies to files that are
+    // already in the list. When original quality is on, files are untouched.
+    return Array.isArray(incoming) ? incoming : Array.from(incoming);
   }, []);
 
   const handleFiles = useCallback(
-    async (incoming: FileList | File[] | null) => {
-      const prepared = await prepareFiles(incoming);
+    (incoming: FileList | File[] | null) => {
+      const prepared = prepareFiles(incoming);
       if (prepared.length) {
         addFiles(vaultId, prepared);
         setUploadError(null);
@@ -21485,6 +22047,7 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
       const result = await onUpload(
         uploadable.map((item) => item.file as File),
         undefined,
+        { originalQuality },
       );
       const summary: UploadV2ResultSummary = result || { failed: 0 };
 
@@ -21539,7 +22102,7 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
     setUploadError(null);
     setNotice(null);
     try {
-      const result = await onUpload([file], undefined, { retryClientId: clientId });
+      const result = await onUpload([file], undefined, { retryClientId: clientId, originalQuality });
       const summary: UploadV2ResultSummary = result || { failed: 0 };
       if (summary.failed > 0) {
         setUploadError("That file failed again. Check your connection and try once more.");
@@ -21578,12 +22141,12 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
   };
 
   return (
-    <div className="flex h-screen flex-col bg-vault-bg">
-      <div className="flex h-14 items-center gap-3 border-b border-vault-border px-4">
+    <div className="flex h-dvh-app flex-col bg-vault-bg">
+      <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
         <button
           onClick={close}
           disabled={busy}
-          className="flex h-9 w-9 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
+          className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
         >
           <ArrowLeft size={20} />
         </button>
@@ -21605,7 +22168,7 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
         </div>
       )}
 
-      <div className="flex flex-1 flex-col overflow-y-auto px-4 pb-6 pt-6">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-page pb-6 pt-6">
         {pendingJobs.length > 0 && (
           <div className="mb-4 border border-vault-border bg-vault-surface">
             <div className="flex items-center gap-2 border-b border-vault-border px-3 py-2.5">
@@ -21615,8 +22178,9 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
               </p>
               <button
                 onClick={() => void refreshServerJobs()}
-                className="ml-auto text-vault-muted transition-colors hover:text-vault-text"
+                className="ml-auto flex h-11 w-11 items-center justify-center text-vault-muted transition-colors hover:text-vault-text"
                 title="Refresh pending uploads"
+                aria-label="Refresh pending uploads"
               >
                 <RefreshCw size={13} />
               </button>
@@ -21632,8 +22196,9 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
                   </div>
                   <button
                     onClick={() => void cancelServerJob(job)}
-                    className="text-vault-muted transition-colors hover:text-vault-danger"
+                    className="flex h-11 w-11 items-center justify-center text-vault-muted transition-colors hover:text-vault-danger"
                     title="Cancel upload"
+                    aria-label="Cancel upload"
                   >
                     <X size={14} />
                   </button>
@@ -21648,36 +22213,51 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
         )}
 
         {!busy && (
-          <div
-            onDragOver={(event) => {
-              event.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragging(false);
-              void handleFiles(event.dataTransfer.files);
-            }}
-            onClick={() => inputRef.current?.click()}
-            className={`cursor-pointer border border-dashed p-10 text-center transition-colors ${
-              dragging ? "border-vault-text bg-vault-elevated" : "border-vault-border hover:border-vault-muted"
-            }`}
-          >
-            <Upload size={24} className="mx-auto mb-3 text-vault-muted" />
-            <p className="text-sm text-vault-text">Drop files here or click to browse</p>
-            <p className="mt-1 text-xs text-vault-muted">
-              JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max · uploads survive flaky connections
-            </p>
-            <input
-              ref={inputRef}
-              type="file"
-              multiple
-              accept="image/*,video/*,.heic,.heif"
-              className="hidden"
-              onChange={(event) => void handleFiles(event.target.files)}
+          <>
+            <UploadQualityToggle
+              enabled={originalQuality}
+              disabled={busy}
+              onChange={(value) => {
+                setOriginalQuality(value);
+                setNotice(
+                  value
+                    ? "Original quality is on. Files will upload untouched — full resolution and original format."
+                    : null,
+                );
+              }}
             />
-          </div>
+
+            <div
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                void handleFiles(event.dataTransfer.files);
+              }}
+              onClick={() => inputRef.current?.click()}
+              className={`mt-3 cursor-pointer border border-dashed p-10 text-center transition-colors ${
+                dragging ? "border-vault-text bg-vault-elevated" : "border-vault-border hover:border-vault-muted"
+              }`}
+            >
+              <Upload size={24} className="mx-auto mb-3 text-vault-muted" />
+              <p className="text-sm text-vault-text">Drop files here or click to browse</p>
+              <p className="mt-1 text-xs text-vault-muted">
+                JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max · uploads survive flaky connections
+              </p>
+              <input
+                ref={inputRef}
+                type="file"
+                multiple
+                accept="image/*,video/*,.heic,.heif"
+                className="hidden"
+                onChange={(event) => void handleFiles(event.target.files)}
+              />
+            </div>
+          </>
         )}
 
         {items.length > 0 && (
@@ -21782,20 +22362,18 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
           <button
             onClick={close}
             disabled={busy}
-            className="flex-1 border border-vault-border py-2.5 text-sm text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-30"
+            className="min-h-11 flex-1 border border-vault-border px-4 py-2 text-sm text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-30"
           >
             {busy ? "Uploading…" : "Close"}
           </button>
           <button
             onClick={() => void startUpload()}
-            disabled={uploadable.length === 0 || busy || converting}
-            className="flex-1 bg-vault-accent py-2.5 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-30"
+            disabled={uploadable.length === 0 || busy}
+            className="min-h-11 flex-1 bg-vault-accent px-4 py-2 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-30"
           >
-            {converting
-              ? "Converting…"
-              : busy
-                ? `Uploading ${globalPercent}%`
-                : `Upload ${uploadable.length} file${uploadable.length === 1 ? "" : "s"}`}
+            {busy
+              ? `Uploading ${globalPercent}%`
+              : `Upload ${uploadable.length} file${uploadable.length === 1 ? "" : "s"}`}
           </button>
         </div>
       </div>
@@ -22217,6 +22795,61 @@ export function ArchiveView({
 ````
 
 ---
+
+#### `frontend/src/components/vault/UploadQualityToggle.tsx`
+````tsx
+interface UploadQualityToggleProps {
+  enabled: boolean;
+  disabled?: boolean;
+  onChange: (enabled: boolean) => void;
+}
+
+/**
+ * Opt out of client-side image optimization for a single upload batch.
+ * The preference itself is remembered by `useOriginalQualityPreference`.
+ */
+export function UploadQualityToggle({ enabled, disabled, onChange }: UploadQualityToggleProps) {
+  return (
+    <div
+      className={`flex items-start gap-3 border px-3 py-2.5 transition-colors ${
+        enabled ? "border-vault-accent/50 bg-vault-accent/5" : "border-vault-border"
+      }`}
+    >
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-label="Upload original quality"
+        disabled={disabled}
+        onClick={() => onChange(!enabled)}
+        className={`relative mt-0.5 h-5 w-9 flex-shrink-0 border transition-colors disabled:opacity-40 ${
+          enabled ? "border-vault-accent bg-vault-accent" : "border-vault-muted bg-transparent"
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 h-3 w-3 transition-all ${
+            enabled ? "left-[18px] bg-vault-bg" : "left-0.5 bg-vault-muted"
+          }`}
+        />
+      </button>
+
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onChange(!enabled)}
+        className="min-w-0 flex-1 text-left disabled:opacity-40"
+      >
+        <span className="block text-xs font-medium text-vault-text">Original quality</span>
+        <span className="mt-0.5 block text-[10px] leading-relaxed text-vault-muted">
+          {enabled
+            ? "Files upload exactly as they are: full resolution, original format, no compression. Uploads are slower and use more storage."
+            : "Fast uploads. Photos are optimized to WebP at high quality; very large images are capped at 4096px. Turn on to keep every pixel and the original format."}
+        </span>
+      </button>
+    </div>
+  );
+}
+````
 
 ### A.13 Frontend Shell, Styles & PWA Assets
 
