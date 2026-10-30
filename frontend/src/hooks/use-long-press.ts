@@ -40,8 +40,8 @@ export function useLongPress({
     (event: React.PointerEvent) => {
       if (disabled || event.button !== 0) return;
       if (event.pointerType === 'mouse') return;
-      origin.current = { x: event.clientX, y: event.clientY };
       clear();
+      origin.current = { x: event.clientX, y: event.clientY };
       timer.current = window.setTimeout(() => {
         timer.current = null;
         firedAt.current = Date.now();
@@ -49,7 +49,7 @@ export function useLongPress({
         onLongPress();
       }, delay);
     },
-    [delay, disabled, onLongPress],
+    [clear, delay, disabled, onLongPress],
   );
 
   const onPointerMove = useCallback(

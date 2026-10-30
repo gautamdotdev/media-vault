@@ -317,7 +317,7 @@ function VaultInteriorContent({
     setSelected(new Set());
     setSelectMode(false);
     showToast('success', `${ids.length} item(s) moved to the secure archive`);
-  }, [onRemoveMedia, showToast]);
+  }, [onRemoveMedia, setSelected, showToast]);
 
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
 
@@ -339,17 +339,6 @@ function VaultInteriorContent({
 
   // Shared IDs from vault's shareConfig (source of truth for what's currently shared)
   const sharedIds = useMemo(() => vault.shareConfig?.sharedIds || [], [vault.shareConfig]);
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (previewIndex === null) return;
-      if (e.key === 'Escape') updatePreviewUrl(null);
-      if (e.key === 'ArrowRight' && previewIndex < filteredMedia.length - 1) updatePreviewUrl(previewIndex + 1);
-      if (e.key === 'ArrowLeft' && previewIndex > 0) updatePreviewUrl(previewIndex - 1);
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [previewIndex, filteredMedia.length, navigate, vaultId]);
 
   const toggleShareItem = useCallback((id: string) => {
     setShareSelection(prev => {
@@ -419,18 +408,22 @@ function VaultInteriorContent({
         exitSelectionMode();
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && !previewIndex && !uploadView) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && !previewIndex && !uploadView && !shareDrawerOpen && !shareSelectRoute && !menuOpen) {
         e.preventDefault();
         selectAll();
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [selectMode, exitSelectionMode, selectAll, previewIndex, uploadView]);
+  }, [selectMode, exitSelectionMode, selectAll, previewIndex, uploadView, shareDrawerOpen, shareSelectRoute, menuOpen]);
 
   if (uploadView) {
-    const handleUpload = async (files: File[], onProgress?: Parameters<typeof onUploadMedia>[1]) => {
-      const result = await onUploadMedia(files, onProgress);
+    const handleUpload = async (
+      files: File[],
+      onProgress?: Parameters<typeof onUploadMedia>[1],
+      options?: Parameters<typeof onUploadMedia>[2],
+    ) => {
+      const result = await onUploadMedia(files, onProgress, options);
       if (!result?.failed) {
         showToast(
           'success',
@@ -549,7 +542,10 @@ function VaultInteriorContent({
         searchOpen={searchOpen}
         onToggleSearch={() => setSearchOpen(!searchOpen)}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={(value) => {
+          setSearchQuery(value);
+          if (selectMode) setSelected(new Set());
+        }}
         onUpload={() => setUploadView(true)}
         onRefresh={handleRefresh}
         refreshing={refreshing}
@@ -560,7 +556,10 @@ function VaultInteriorContent({
         onToggleTheme={() => { setTheme(theme === 'dark' ? 'light' : 'dark'); setMenuOpen(false); }}
         onOpenSettings={() => { navigate(settingsPath); setMenuOpen(false); }}
         filter={filter}
-        onFilterChange={setFilter}
+        onFilterChange={(next) => {
+          setFilter(next);
+          if (selectMode) setSelected(new Set());
+        }}
         filterTabs={filterTabs}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
@@ -570,11 +569,17 @@ function VaultInteriorContent({
         totalCount={filteredMedia.length}
         onSelectAll={selectAll}
         onDeselectAll={deselectAll}
-        onStarSelected={() => { selected.forEach(id => { void toggleStar(id); }); setSelected(new Set()); }}
+        onStarSelected={() => {
+          selected.forEach((id) => {
+            const item = vault.media.find((entry) => entry.id === id);
+            if (item && !item.starred) void toggleStar(id);
+          });
+          setSelected(new Set());
+        }}
         onRemoveSelected={() => setConfirmBulkDelete(true)}
       />
 
-      <div className="flex-1 overflow-y-auto">
+      <div className={`flex-1 overflow-y-auto overscroll-contain ${shareSelectRoute ? 'pb-16' : ''}`}>
         {shareSelectRoute && (
           <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-vault-border bg-vault-surface/95 px-page py-3 backdrop-blur">
             <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center bg-vault-accent/10 text-vault-accent">

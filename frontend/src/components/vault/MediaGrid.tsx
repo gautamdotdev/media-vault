@@ -3,7 +3,6 @@ import { Star, Play, Check } from 'lucide-react';
 import { VaultImage, VaultVideoThumb } from './mediaThumbs';
 import { isImageMedia, isVideoMedia } from './mediaType';
 import { useLongPress } from '@/hooks/use-long-press';
-import { haptic } from '@/lib/appFeel';
 import type { MediaItem, ViewMode } from './types';
 
 interface MediaGridProps {
@@ -60,7 +59,6 @@ export function MediaGrid({
     (id: string, index: number) => {
       anchorRef.current = index;
       dragRef.current = { active: true, lastId: id };
-      haptic(10);
       onStartSelection(id);
     },
     [onStartSelection],
@@ -136,7 +134,7 @@ export function MediaGrid({
 
   if (items.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center gap-4 px-page py-24 text-center">
+      <div className="flex flex-col items-center justify-center gap-4 px-page py-16 text-center">
         <p className="text-sm text-vault-muted">No media</p>
         <button
           onClick={onUpload}
@@ -295,7 +293,7 @@ const GridTile = memo(function GridTile({
         )}
 
         {item.type === 'video' && item.duration && (
-          <span className="pointer-events-none absolute bottom-2 right-2 bg-black/70 px-1.5 py-0.5 font-mono text-[10px] text-white">
+          <span className="pointer-events-none absolute bottom-2 right-2 bg-black/70 px-2 py-1 font-mono text-[10px] text-white">
             {item.duration}
           </span>
         )}
@@ -314,7 +312,7 @@ const GridTile = memo(function GridTile({
         {(showShareCheckboxes || selectMode) && <SelectionBadge selected={selected} />}
 
         {isShared && !showShareCheckboxes && (
-          <span className="pointer-events-none absolute bottom-2 left-2 bg-vault-success/90 px-1.5 py-0.5 text-[9px] font-medium text-white">
+          <span className="pointer-events-none absolute bottom-2 left-2 bg-vault-success/90 px-2 py-1 text-[9px] font-medium text-white">
             Shared
           </span>
         )}
@@ -392,7 +390,7 @@ const ListTile = memo(function ListTile({
       </button>
 
       {isShared && !showShareCheckboxes && !isSelected && (
-        <span className="flex-shrink-0 bg-vault-success/90 px-1.5 py-0.5 text-[9px] font-medium text-white">
+        <span className="flex-shrink-0 bg-vault-success/90 px-2 py-1 text-[9px] font-medium text-white">
           Shared
         </span>
       )}

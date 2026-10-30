@@ -151,7 +151,7 @@ export function useVaultActions(vaultId: string) {
     async (
       files: File[],
       onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
-      options?: { retryClientId?: string },
+      options?: { retryClientId?: string; originalQuality?: boolean },
     ): Promise<{ failed: number; queued?: boolean; pending?: number }> => {
       if (uploadV2Enabled) {
         let commitChain: Promise<void> = Promise.resolve();
@@ -159,6 +159,7 @@ export function useVaultActions(vaultId: string) {
           vaultId,
           files,
           retryClientId: options?.retryClientId,
+          originalQuality: options?.originalQuality,
           onProgress,
           onFileComplete: (media) => {
             commitChain = commitChain.then(async () => {
@@ -196,6 +197,7 @@ export function useVaultActions(vaultId: string) {
       const result = await uploadFilesToCloudinary({
         files,
         vaultId,
+        originalQuality: options?.originalQuality,
         onProgress,
         onFileComplete: async (media) => {
           const updated = await api.addMediaToVault(vaultId, [media]);

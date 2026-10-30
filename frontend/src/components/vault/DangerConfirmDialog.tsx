@@ -133,7 +133,7 @@ export function DangerConfirmDialog({
             <ul className="space-y-2 border border-vault-danger/20 bg-vault-danger/5 p-3">
               {consequences.map((item) => (
                 <li key={item} className="flex gap-2 text-[11px] leading-relaxed text-vault-text">
-                  <span className="mt-1.5 h-1 w-1 flex-shrink-0 bg-vault-danger" />
+                  <span className="mt-2 h-1 w-1 flex-shrink-0 bg-vault-danger" />
                   <span>{item}</span>
                 </li>
               ))}
@@ -147,7 +147,7 @@ export function DangerConfirmDialog({
       ) : (
         <>
           <div>
-            <label className="mb-1.5 block text-[10px] font-medium uppercase tracking-wider text-vault-muted">
+            <label className="mb-2 block text-[10px] font-medium uppercase tracking-wider text-vault-muted">
               Type <span className="font-mono text-vault-danger">{phrase}</span> to confirm
             </label>
             <input

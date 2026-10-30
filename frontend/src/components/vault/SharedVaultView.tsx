@@ -69,13 +69,13 @@ export function SharedVaultView() {
 
   if (error || !vault) {
     return (
-      <div className="flex flex-col items-center justify-center h-screen bg-vault-bg px-6 text-center">
+      <div className="flex flex-col items-center justify-center h-dvh-app bg-vault-bg px-6 text-center">
         <div className="w-16 h-16 bg-vault-elevated flex items-center justify-center mb-6">
           <XCircle size={32} className="text-vault-danger/50" />
         </div>
         <h1 className="text-xl font-bold text-vault-text mb-2">Vault Unreachable</h1>
         <p className="text-sm text-vault-muted max-w-xs">{error || 'This share link might have expired or is incorrect.'}</p>
-        <button onClick={() => window.location.href = '/'} className="mt-8 px-6 py-2.5 bg-vault-accent text-vault-bg text-sm font-bold uppercase tracking-wider">
+        <button onClick={() => window.location.href = '/'} className="mt-8 min-h-11 bg-vault-accent px-6 py-2 text-vault-bg text-sm font-bold uppercase tracking-wider">
           Return Home
         </button>
       </div>
@@ -83,7 +83,7 @@ export function SharedVaultView() {
   }
 
   return (
-    <div className="flex flex-col h-screen bg-vault-bg relative">
+    <div className="flex flex-col h-dvh-app bg-vault-bg relative">
       {previewIndex !== null && filteredMedia[previewIndex] && (
         <MediaPreview
           item={filteredMedia[previewIndex]}
@@ -99,24 +99,25 @@ export function SharedVaultView() {
 
       {/* Header */}
       <div className="flex-shrink-0 border-b border-vault-border">
-        <div className="flex items-center gap-3 px-4 h-14">
+        <div className="safe-top flex min-h-14 items-center gap-3 px-page">
           <div className="flex-1 min-w-0">
             <p className="text-sm font-medium text-vault-text truncate">{vault.name}</p>
             <p className="text-[10px] text-vault-muted uppercase tracking-wider">Shared View (Read-Only)</p>
           </div>
           <div className="flex items-center gap-1">
-            <button onClick={() => setSearchOpen(!searchOpen)} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+            <button onClick={() => setSearchOpen(!searchOpen)} aria-label="Search shared media" aria-expanded={searchOpen} className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated">
               <Search size={18} />
             </button>
             <button
               onClick={fetchSharedVault}
               disabled={refreshing}
               title="Sync media"
-              className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors disabled:opacity-40"
+              aria-label="Sync media"
+              className="flex h-11 w-11 items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors disabled:opacity-40"
             >
               <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
             </button>
-            <button onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+            <button onClick={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')} aria-label={viewMode === 'grid' ? 'Switch to list view' : 'Switch to grid view'} className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated">
               {viewMode === 'grid' ? <List size={18} /> : <Grid3X3 size={18} />}
             </button>
           </div>
@@ -130,7 +131,7 @@ export function SharedVaultView() {
               exit={{ height: 0, opacity: 0 }}
               className="overflow-hidden bg-vault-elevated/30"
             >
-              <div className="px-4 py-3">
+              <div className="px-page py-3">
                 <input
                   autoFocus
                   value={searchQuery}
@@ -143,12 +144,12 @@ export function SharedVaultView() {
           )}
         </AnimatePresence>
 
-        <div className="flex items-center gap-6 px-4 h-11 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-6 overflow-x-auto px-page no-scrollbar">
           {(['all', 'images', 'videos', 'starred'] as FilterOption[]).map(f => (
             <button
               key={f}
               onClick={() => setFilter(f)}
-              className={`relative h-full text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-colors ${filter === f ? 'text-vault-accent' : 'text-vault-muted hover:text-vault-text'
+              className={`relative min-h-11 text-[10px] font-bold uppercase tracking-widest whitespace-nowrap transition-colors ${filter === f ? 'text-vault-accent' : 'text-vault-muted hover:text-vault-text'
                 }`}
             >
               {f}
@@ -161,18 +162,27 @@ export function SharedVaultView() {
       </div>
 
       {/* Grid */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 no-scrollbar">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-page py-4 no-scrollbar">
         {filteredMedia.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-vault-muted opacity-30 gap-3">
             <FileImage size={40} strokeWidth={1} />
             <p className="text-xs uppercase tracking-widest">No shared media</p>
           </div>
         ) : viewMode === 'grid' ? (
-          <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-4">
+          <div className="grid grid-cols-3 gap-2 md:grid-cols-4 lg:grid-cols-6">
             {filteredMedia.map((m, idx) => (
               <div
                 key={m.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Open ${m.name}`}
                 onClick={() => setPreviewIndex(idx)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setPreviewIndex(idx);
+                  }
+                }}
                 className="aspect-square bg-vault-elevated group cursor-pointer overflow-hidden relative border border-vault-border hover:border-vault-muted transition-colors"
               >
                 {m.type === 'video' ? (
@@ -191,12 +201,21 @@ export function SharedVaultView() {
             ))}
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-2">
             {filteredMedia.map((m, idx) => (
               <div
                 key={m.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Open ${m.name}`}
                 onClick={() => setPreviewIndex(idx)}
-                className="flex items-center gap-4 p-2 bg-vault-elevated/50 border border-vault-border hover:border-vault-muted cursor-pointer transition-colors"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setPreviewIndex(idx);
+                  }
+                }}
+                className="flex min-h-14 items-center gap-3 border border-vault-border bg-vault-elevated/50 p-2 hover:border-vault-muted cursor-pointer transition-colors"
               >
                 <div className="w-12 h-12 flex-shrink-0 bg-vault-elevated flex items-center justify-center">
                   {m.type === 'image' ? <SharedVaultImage media={m} /> : <Play size={16} className="text-vault-muted" />}

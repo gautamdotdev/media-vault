@@ -170,12 +170,12 @@ export function ArchiveView({
   );
 
   return (
-    <div className="flex h-screen flex-col bg-vault-bg">
-      <div className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-4">
+    <div className="flex h-dvh-app flex-col bg-vault-bg">
+      <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
         <button
           onClick={onBack}
           aria-label="Back to vault"
-          className="flex h-9 w-9 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
+          className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
         >
           <ArrowLeft size={20} />
         </button>
@@ -186,15 +186,15 @@ export function ArchiveView({
         <button
           onClick={() => void refresh()}
           disabled={loading}
-          className="flex h-9 w-9 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
+          className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
           title="Refresh archive"
         >
           <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 pb-16 pt-5">
-        <div className="mx-auto max-w-3xl space-y-4">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-page pb-16 pt-5">
+        <div className="mx-auto max-w-3xl space-y-5">
           <section className="border border-vault-border bg-vault-surface p-4">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center bg-vault-elevated text-vault-muted">
@@ -247,7 +247,7 @@ export function ArchiveView({
                       <button
                         onClick={() => void cancelRequest()}
                         disabled={requesting}
-                        className="mt-3 flex items-center gap-2 border border-vault-border px-3 py-2 text-xs text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
+                        className="mt-3 flex min-h-11 items-center gap-2 border border-vault-border px-3 py-2 text-xs text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
                       >
                         {requesting ? <Loader2 size={13} className="animate-spin" /> : <X size={13} />}
                         Cancel request
@@ -264,7 +264,7 @@ export function ArchiveView({
                       <button
                         onClick={() => void requestAccess()}
                         disabled={requesting}
-                        className="mt-3 flex items-center gap-2 bg-vault-accent px-3 py-2 text-xs font-semibold text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-40"
+                        className="mt-3 flex min-h-11 items-center gap-2 bg-vault-accent px-3 py-2 text-xs font-semibold text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-40"
                       >
                         {requesting ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
                         Request access
@@ -278,7 +278,7 @@ export function ArchiveView({
 
           {grant && (
             <section className="border border-vault-border bg-vault-surface">
-              <div className="flex flex-wrap items-center gap-2 border-b border-vault-border px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2 border-b border-vault-border px-page py-3">
                 <ShieldCheck size={14} className="text-vault-success" />
                 <p className="text-xs font-medium text-vault-text">
                   Access granted until {formatDate(grant.expiresAt)}
@@ -294,7 +294,7 @@ export function ArchiveView({
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder="Search archived media…"
-                  className="w-full border border-vault-border bg-vault-bg px-3 py-2 text-sm text-vault-text outline-none transition-colors placeholder:text-vault-muted/60 focus:border-vault-muted"
+                  className="min-h-11 w-full border border-vault-border bg-vault-bg px-3 py-2 text-sm text-vault-text outline-none transition-colors placeholder:text-vault-muted/60 focus:border-vault-muted"
                 />
               </div>
 
@@ -323,8 +323,9 @@ export function ArchiveView({
                         <button
                           onClick={() => void openItem(item, "view")}
                           disabled={busyItem === item.id}
-                          className="flex h-8 w-8 items-center justify-center text-vault-muted transition-colors hover:bg-vault-elevated hover:text-vault-text disabled:opacity-40"
+                          className="flex h-11 w-11 items-center justify-center text-vault-muted transition-colors hover:bg-vault-elevated hover:text-vault-text disabled:opacity-40"
                           title="View"
+                          aria-label="View archived item"
                         >
                           {busyItem === item.id ? <Loader2 size={14} className="animate-spin" /> : <Eye size={14} />}
                         </button>
@@ -332,8 +333,9 @@ export function ArchiveView({
                           <button
                             onClick={() => void openItem(item, "download")}
                             disabled={busyItem === item.id}
-                            className="flex h-8 w-8 items-center justify-center text-vault-muted transition-colors hover:bg-vault-elevated hover:text-vault-text disabled:opacity-40"
+                            className="flex h-11 w-11 items-center justify-center text-vault-muted transition-colors hover:bg-vault-elevated hover:text-vault-text disabled:opacity-40"
                             title="Download"
+                            aria-label="Download archived item"
                           >
                             <Download size={14} />
                           </button>

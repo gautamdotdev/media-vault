@@ -150,7 +150,7 @@
   :root {
     --page-gutter: 24px;
     --section-gap: 64px;
-    --section-gap-lg: 80px;
+    --section-gap-lg: 64px;
   }
 }
 

@@ -134,7 +134,7 @@ function DetailRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start gap-2.5 py-2">
+    <div className="flex items-start gap-3 py-2">
       <div className="mt-0.5 flex-shrink-0 text-vault-muted">{icon}</div>
       <div className="min-w-0 flex-1">
         <p className="text-[9px] font-medium uppercase tracking-wider text-vault-muted">{label}</p>
@@ -280,12 +280,12 @@ export function VaultLogsView({
   const activeFilters = category !== 'all' || status !== 'all' || Boolean(search);
 
   return (
-    <div className="flex h-screen flex-col bg-vault-bg">
-      <div className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-4">
+    <div className="flex h-dvh-app flex-col bg-vault-bg">
+      <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
         <button
           onClick={onBack}
           aria-label="Back to vault settings"
-          className="flex h-9 w-9 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
+          className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
         >
           <ArrowLeft size={20} />
         </button>
@@ -297,14 +297,14 @@ export function VaultLogsView({
           onClick={refresh}
           disabled={loading}
           title="Refresh logs"
-          className="flex h-9 w-9 items-center justify-center text-vault-muted transition-colors hover:bg-vault-elevated hover:text-vault-text disabled:opacity-40"
+          className="flex h-11 w-11 items-center justify-center text-vault-muted transition-colors hover:bg-vault-elevated hover:text-vault-text disabled:opacity-40"
         >
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-4 px-4 pb-16 pt-5">
+        <div className="mx-auto max-w-3xl space-y-5 px-page pb-16 pt-5">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="border border-vault-border bg-vault-surface p-3">
               <p className="text-[9px] font-medium uppercase tracking-wider text-vault-muted">Events</p>
@@ -333,13 +333,13 @@ export function VaultLogsView({
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="Search actions, devices, locations, IP…"
-                className="w-full border border-vault-border bg-vault-bg py-2 pl-8 pr-3 text-xs text-vault-text outline-none transition-colors placeholder:text-vault-muted/50 focus:border-vault-muted"
+                className="min-h-11 w-full border border-vault-border bg-vault-bg py-2 pl-8 pr-3 text-xs text-vault-text outline-none transition-colors placeholder:text-vault-muted/50 focus:border-vault-muted"
               />
             </div>
             <select
               value={status}
               onChange={(event) => changeStatus(event.target.value as ActivityStatus | 'all')}
-              className="border border-vault-border bg-vault-bg px-2.5 py-2 text-xs text-vault-text outline-none focus:border-vault-muted"
+              className="min-h-11 border border-vault-border bg-vault-bg px-3 py-2 text-xs text-vault-text outline-none focus:border-vault-muted"
             >
               {STATUS_OPTIONS.map((option) => (
                 <option key={option.key} value={option.key}>{option.label}</option>
@@ -348,7 +348,7 @@ export function VaultLogsView({
             {activeFilters && (
               <button
                 onClick={resetFilters}
-                className="border border-vault-border px-2.5 py-2 text-[10px] text-vault-muted transition-colors hover:bg-vault-elevated hover:text-vault-text"
+                className="min-h-11 border border-vault-border px-3 py-2 text-[10px] text-vault-muted transition-colors hover:bg-vault-elevated hover:text-vault-text"
               >
                 Reset
               </button>
@@ -360,7 +360,7 @@ export function VaultLogsView({
               <button
                 key={tab.key}
                 onClick={() => changeCategory(tab.key)}
-                className={`whitespace-nowrap border px-3 py-1.5 text-[10px] font-medium transition-colors ${
+                className={`min-h-11 whitespace-nowrap border px-3 py-2 text-[10px] font-medium transition-colors ${
                   category === tab.key
                     ? 'border-vault-text bg-vault-text text-vault-bg'
                     : 'border-vault-border text-vault-muted hover:border-vault-muted hover:text-vault-text'
@@ -372,7 +372,7 @@ export function VaultLogsView({
           </div>
 
           {summary?.lastLoginAt && (
-            <div className="flex items-center gap-2 border border-vault-border bg-vault-surface px-3 py-2.5">
+            <div className="flex items-center gap-2 border border-vault-border bg-vault-surface px-3 py-2">
               <BellRing size={14} className="flex-shrink-0 text-vault-muted" />
               <p className="text-[10px] text-vault-muted">
                 Last successful sign-in{' '}
@@ -387,7 +387,7 @@ export function VaultLogsView({
               <p className="text-xs text-vault-danger">{error}</p>
               <button
                 onClick={refresh}
-                className="flex-shrink-0 border border-vault-danger/30 px-2.5 py-1.5 text-[10px] text-vault-danger transition-colors hover:bg-vault-danger/10"
+                className="min-h-11 flex-shrink-0 border border-vault-danger/30 px-3 py-2 text-[10px] text-vault-danger transition-colors hover:bg-vault-danger/10"
               >
                 Retry
               </button>
@@ -434,7 +434,7 @@ export function VaultLogsView({
             <div className="space-y-5">
               {groups.map(([key, entries]) => (
                 <div key={key}>
-                  <div className="sticky top-0 z-10 -mx-1 mb-2 flex items-center gap-2 bg-vault-bg/95 px-1 py-1.5 backdrop-blur">
+                  <div className="sticky top-0 z-10 -mx-1 mb-2 flex items-center gap-2 bg-vault-bg/95 px-1 py-2 backdrop-blur">
                     <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-vault-muted">
                       {dayLabel(key)}
                     </span>
@@ -472,12 +472,12 @@ export function VaultLogsView({
                             <div className="min-w-0 flex-1">
                               <div className="flex items-start justify-between gap-2">
                                 <p className="text-xs font-medium leading-snug text-vault-text">{log.summary}</p>
-                                <span className={`flex-shrink-0 border px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide ${STATUS_STYLES[log.status]}`}>
+                                <span className={`flex-shrink-0 border px-2 py-1 text-[9px] font-medium uppercase tracking-wide ${STATUS_STYLES[log.status]}`}>
                                   {log.status}
                                 </span>
                               </div>
 
-                              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-vault-muted">
+                              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-vault-muted">
                                 <span className="inline-flex items-center gap-1">
                                   <Activity size={10} />
                                   {log.category}
@@ -529,7 +529,7 @@ export function VaultLogsView({
                                   <p className="font-medium">{log.device?.name || 'Unknown device'}</p>
                                   <p className="text-[10px] text-vault-muted">{formatDevice(log)}</p>
                                   {isCurrentDevice && (
-                                    <span className="mt-1 inline-block border border-vault-accent/25 bg-vault-accent/10 px-1.5 py-0.5 text-[9px] text-vault-text">
+                                    <span className="mt-1 inline-block border border-vault-accent/25 bg-vault-accent/10 px-2 py-1 text-[9px] text-vault-text">
                                       This device
                                     </span>
                                   )}
@@ -562,7 +562,7 @@ export function VaultLogsView({
 
                               {detailEntries.length > 0 && (
                                 <div className="mt-1 border-t border-vault-border pt-2">
-                                  <p className="mb-1.5 text-[9px] font-medium uppercase tracking-wider text-vault-muted">
+                                  <p className="mb-2 text-[9px] font-medium uppercase tracking-wider text-vault-muted">
                                     Additional data
                                   </p>
                                   <dl className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
@@ -590,7 +590,7 @@ export function VaultLogsView({
                 <button
                   onClick={loadMore}
                   disabled={loadingMore}
-                  className="flex w-full items-center justify-center gap-2 border border-vault-border py-3 text-xs text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
+                  className="flex min-h-11 w-full items-center justify-center gap-2 border border-vault-border py-3 text-xs text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
                 >
                   {loadingMore && <Loader2 size={13} className="animate-spin" />}
                   {loadingMore ? 'Loading…' : 'Load older activity'}

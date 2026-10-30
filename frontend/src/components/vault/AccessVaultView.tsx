@@ -124,7 +124,7 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
   if (isLoading) {
     return (
       <div className="flex flex-col h-full">
-        <div className="flex items-center gap-3 px-4 h-14 border-b border-vault-border">
+        <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
           <div className="w-9 h-9 animate-pulse bg-vault-elevated rounded-lg" />
           <div className="flex-1 h-5 animate-pulse bg-vault-elevated rounded w-24" />
           <div className="w-20 h-6 animate-pulse bg-vault-elevated rounded flex items-center justify-center gap-1">
@@ -132,14 +132,14 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
             <div className="w-8 h-4 rounded" />
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto px-4 pt-8">
-          <div className="max-w-sm mx-auto space-y-5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-page pb-8 pt-8">
+          <div className="mx-auto w-full max-w-md space-y-6">
             <div className="space-y-4">
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div className="h-3 w-1/3 animate-pulse bg-vault-elevated rounded" />
                 <div className="h-10 w-full animate-pulse bg-vault-elevated rounded" />
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div className="h-3 w-1/3 animate-pulse bg-vault-elevated rounded" />
                 <div className="h-10 w-full animate-pulse bg-vault-elevated rounded" />
               </div>
@@ -161,21 +161,21 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center gap-3 px-4 h-14 border-b border-vault-border">
-        <button onClick={onBack} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+      <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
+        <button onClick={onBack} className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated">
           <ArrowLeft size={20} />
         </button>
         <span className="text-sm font-medium text-vault-text flex-1">Access vault</span>
         <button
           onClick={() => onNavigate('create')}
-          className="text-xs text-vault-muted hover:text-vault-text transition-colors flex items-center gap-1"
+          className="flex min-h-11 items-center gap-2 px-2 text-xs text-vault-muted transition-colors hover:text-vault-text"
         >
           <Plus size={16} /> New
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 pt-8">
-        <div className="max-w-sm mx-auto space-y-5">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-page pb-8 pt-8">
+        <div className="mx-auto w-full max-w-md space-y-6">
           {error && (
             <motion.div
               initial={{ opacity: 0 }}
@@ -211,7 +211,7 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
                 <button
                   onClick={() => void runBiometric(challenge.pendingToken, challenge.vaultId)}
                   disabled={bioBusy}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 bg-vault-accent text-vault-bg text-sm font-medium disabled:opacity-40 hover:opacity-90 transition-opacity"
+                  className="flex min-h-11 w-full items-center justify-center gap-2 bg-vault-accent px-4 py-2 text-vault-bg text-sm font-medium disabled:opacity-40 hover:opacity-90 transition-opacity"
                 >
                   {bioBusy ? <Loader2 size={16} className="animate-spin" /> : <Fingerprint size={16} />}
                   {bioBusy ? 'Waiting for biometrics...' : 'Verify with biometrics'}
@@ -234,13 +234,13 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
                     value={recoveryCode}
                     onChange={e => setRecoveryCode(e.target.value.toUpperCase())}
                     placeholder="MV-XXXXXX-XXXXXX"
-                    className="w-full px-3 py-2.5 bg-vault-bg border border-vault-border text-vault-text font-mono text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none"
+                    className="min-h-11 w-full px-3 py-2 bg-vault-bg border border-vault-border text-vault-text font-mono text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none"
                   />
                   <p className="text-[10px] text-vault-muted">Each recovery code works once.</p>
                   <button
                     onClick={() => void handleRecovery()}
                     disabled={!recoveryCode.trim() || recoveryBusy}
-                    className="w-full flex items-center justify-center gap-2 py-2.5 bg-vault-accent text-vault-bg text-sm font-medium disabled:opacity-30 hover:opacity-90 transition-opacity"
+                    className="flex min-h-11 w-full items-center justify-center gap-2 bg-vault-accent px-4 py-2 text-vault-bg text-sm font-medium disabled:opacity-30 hover:opacity-90 transition-opacity"
                   >
                     {recoveryBusy ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />}
                     {recoveryBusy ? 'Checking...' : 'Unlock with recovery code'}
@@ -250,7 +250,7 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
 
               <button
                 onClick={cancelChallenge}
-                className="w-full py-2.5 border border-vault-border text-vault-text text-sm hover:bg-vault-elevated transition-colors"
+                className="min-h-11 w-full border border-vault-border px-4 py-2 text-vault-text text-sm hover:bg-vault-elevated transition-colors"
               >
                 Back to password
               </button>
@@ -262,27 +262,27 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
             className="space-y-4"
           >
             <div>
-              <label className="text-xs font-medium text-vault-muted mb-1.5 block uppercase tracking-wider">Vault ID</label>
+              <label className="text-xs font-medium text-vault-muted mb-2 block uppercase tracking-wider">Vault ID</label>
               <input
                 value={vaultId}
                 onChange={e => setVaultId(e.target.value.toUpperCase())}
                 placeholder="VAULT-XXXX-XXXX"
-                className="w-full px-3 py-2.5 bg-vault-surface border border-vault-border text-vault-text font-mono text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none transition-colors"
+                className="min-h-11 w-full px-3 py-2 bg-vault-surface border border-vault-border text-vault-text font-mono text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none transition-colors"
               />
             </div>
 
             <div>
-              <label className="text-xs font-medium text-vault-muted mb-1.5 block uppercase tracking-wider">Password</label>
+              <label className="text-xs font-medium text-vault-muted mb-2 block uppercase tracking-wider">Password</label>
               <div className="relative">
                 <input
                   type={showPw ? 'text' : 'password'}
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder="Enter vault password"
-                  className="w-full px-3 py-2.5 pr-10 bg-vault-surface border border-vault-border text-vault-text text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none transition-colors"
+                  className="min-h-11 w-full border border-vault-border bg-vault-surface py-2 pl-3 pr-12 text-vault-text text-sm placeholder:text-vault-muted/40 transition-colors focus:border-vault-muted focus:outline-none"
                   onKeyDown={e => e.key === 'Enter' && vaultId && password && handleUnlock()}
                 />
-                <button onClick={() => setShowPw(!showPw)} className="absolute right-3 top-1/2 -translate-y-1/2 text-vault-muted hover:text-vault-text">
+                <button onClick={() => setShowPw(!showPw)} className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-vault-muted transition-colors hover:text-vault-text">
                   {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
@@ -291,7 +291,7 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
             <button
               onClick={handleUnlock}
               disabled={loading || cooldown > 0 || !vaultId || !password}
-              className="w-full flex items-center justify-center gap-2 py-2.5 bg-vault-accent text-vault-bg text-sm font-medium disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
+              className="flex min-h-11 w-full items-center justify-center gap-2 bg-vault-accent px-4 py-2 text-vault-bg text-sm font-medium disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Unlock size={16} />}
               {loading ? 'Unlocking...' : 'Unlock'}
@@ -301,13 +301,13 @@ export function AccessVaultView({ onBack, onUnlock, onNavigate, vaults, isLoadin
 
           {!challenge && recentVaults.length > 0 && (
             <div className="pt-6 border-t border-vault-border">
-              <p className="text-xs text-vault-muted uppercase tracking-wider mb-3">Recent</p>
+              <p className="mb-3 text-xs uppercase tracking-wider text-vault-muted">Recent</p>
               <div className="space-y-1">
                 {recentVaults.map(([id, v]) => (
                   <button
                     key={id}
                     onClick={() => setVaultId(id)}
-                    className="w-full flex items-center justify-between px-3 py-2.5 border border-vault-border hover:bg-vault-elevated transition-colors text-left"
+                    className="flex min-h-11 w-full items-center justify-between border border-vault-border px-3 py-2 hover:bg-vault-elevated transition-colors text-left"
                   >
                     <span className="text-sm text-vault-text">{v.name}</span>
                     <span className="text-xs font-mono text-vault-muted">{id.slice(0, 9)}…</span>

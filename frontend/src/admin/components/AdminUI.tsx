@@ -11,7 +11,7 @@ import type { AdminPagination as AdminPaginationShape } from "../adminApi";
 
 export const adminInputClass =
   // text-base on phones keeps iOS from zooming into a focused input.
-  "w-full min-h-10 border border-vault-border bg-vault-bg px-3 py-2 text-base text-vault-text outline-none transition-colors placeholder:text-vault-muted/50 focus:border-vault-muted disabled:opacity-50 sm:min-h-9 sm:text-sm";
+  "w-full min-h-11 border border-vault-border bg-vault-bg px-3 py-2 text-base text-vault-text outline-none transition-colors placeholder:text-vault-muted/50 focus:border-vault-muted disabled:opacity-50 sm:min-h-10 sm:text-sm";
 
 export const adminSelectClass = cn(adminInputClass, "appearance-none pr-8");
 
@@ -30,8 +30,8 @@ const buttonVariants: Record<ButtonVariant, string> = {
 
 const buttonSizes: Record<ButtonSize, string> = {
   // 36px/40px touch targets on phones, denser on desktop.
-  sm: "h-9 px-3 text-[11px] gap-1.5 sm:h-7 sm:px-2.5",
-  md: "h-10 px-4 text-xs gap-2 sm:h-9 sm:px-3.5",
+  sm: "h-11 px-3 text-[11px] gap-2 sm:h-8 sm:px-2.5",
+  md: "h-11 px-4 text-xs gap-2 sm:h-9 sm:px-3.5",
 };
 
 export function AdminButton({

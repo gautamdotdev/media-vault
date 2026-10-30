@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   ArrowLeft, Search, Upload, X, Grid3X3, List,
   CheckSquare, MoreHorizontal, RefreshCw, Share2, Settings,
@@ -83,6 +84,15 @@ export function VaultToolbar({
   const isMobile = useIsMobile();
   const allSelected = totalCount > 0 && selectedCount >= totalCount;
 
+  useEffect(() => {
+    if (!menuOpen || isMobile) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onToggleMenu();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menuOpen, isMobile, onToggleMenu]);
+
   const menuItems = (
     <>
       <MenuRow icon={<Share2 size={18} />} label="Share access" onClick={onShare} />
@@ -118,10 +128,13 @@ export function VaultToolbar({
           </p>
           <button
             onClick={allSelected ? onDeselectAll : onSelectAll}
-            className="flex min-h-11 items-center gap-1.5 px-3 text-xs font-medium text-vault-text transition-colors hover:bg-vault-elevated"
+            aria-label={allSelected ? 'Deselect all' : 'Select all'}
+            className="flex min-h-11 flex-shrink-0 items-center gap-2 px-2 text-xs font-medium text-vault-text transition-colors hover:bg-vault-elevated sm:px-3"
           >
             <CheckCheck size={16} />
-            {allSelected ? 'Deselect all' : 'Select all'}
+            <span className="hidden whitespace-nowrap min-[360px]:inline">
+              {allSelected ? 'Deselect all' : 'Select all'}
+            </span>
           </button>
           <button
             onClick={onStarSelected}
@@ -190,7 +203,7 @@ export function VaultToolbar({
               {!isMobile && menuOpen && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={onToggleMenu} />
-                  <div className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden border border-vault-border bg-vault-surface p-1 shadow-xl">
+                  <div className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden border border-vault-border bg-vault-surface p-1 shadow-xl" role="menu">
                     {menuItems}
                   </div>
                 </>
@@ -202,7 +215,7 @@ export function VaultToolbar({
 
       {isMobile && (
         <BottomSheet open={menuOpen} onOpenChange={onToggleMenu} title="Vault menu" bodyClassName="px-2 pb-4">
-          {menuItems}
+          <div role="menu" aria-label="Vault menu">{menuItems}</div>
         </BottomSheet>
       )}
 

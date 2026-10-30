@@ -76,13 +76,13 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated }: Props) 
   if (createdId) {
     return (
       <div className="flex flex-col h-full">
-        <div className="flex items-center gap-3 px-4 h-14 border-b border-vault-border">
-           <button onClick={onBack} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+        <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
+           <button onClick={onBack} className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated">
             <ArrowLeft size={20} />
           </button>
         </div>
-        <div className="flex-1 flex items-center justify-center px-4">
-          <div className="max-w-sm w-full text-center">
+        <div className="flex flex-1 items-center justify-center px-page">
+          <div className="mx-auto w-full max-w-md text-center">
              <div className="w-10 h-10 border border-vault-success/40 flex items-center justify-center mx-auto mb-5">
               <Check size={20} className="text-vault-success" />
             </div>
@@ -118,9 +118,9 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated }: Props) 
                 <p className="text-[10px] text-vault-muted mb-2">
                   Each code can be used once if biometric unlock is unavailable. They will not be shown again.
                 </p>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-2">
                   {createdVault.recoveryCodes.map((code) => (
-                    <code key={code} className="text-[10px] font-mono text-vault-text bg-vault-elevated px-1.5 py-1">
+                    <code key={code} className="text-[10px] font-mono text-vault-text bg-vault-elevated px-2 py-1">
                       {code}
                     </code>
                   ))}
@@ -128,10 +128,10 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated }: Props) 
               </div>
             ) : null}
             <div className="space-y-2">
-              <button onClick={() => onOpenVault(createdId)} className="w-full py-2.5 bg-vault-accent text-vault-bg text-sm font-medium hover:opacity-90 transition-opacity">
+              <button onClick={() => onOpenVault(createdId)} className="min-h-11 w-full bg-vault-accent px-4 py-2 text-vault-bg text-sm font-medium hover:opacity-90 transition-opacity">
                 Open vault
               </button>
-              <button onClick={onBack} className="w-full py-2.5 border border-vault-border text-vault-text text-sm hover:bg-vault-elevated transition-colors">
+              <button onClick={onBack} className="min-h-11 w-full border border-vault-border px-4 py-2 text-vault-text text-sm hover:bg-vault-elevated transition-colors">
                 Back
               </button>
             </div>
@@ -143,39 +143,39 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated }: Props) 
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center gap-3 px-4 h-14 border-b border-vault-border">
-        <button onClick={onBack} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors">
+      <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
+        <button onClick={onBack} className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated">
           <ArrowLeft size={20} />
         </button>
         <span className="text-sm font-medium text-vault-text">New vault</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 pt-6 pb-8">
-        <div className="max-w-sm mx-auto space-y-5">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-page pb-8 pt-6">
+        <div className="mx-auto w-full max-w-md space-y-6">
           <div>
-            <label className="text-xs font-medium text-vault-muted mb-1.5 block uppercase tracking-wider">Name</label>
+            <label className="text-xs font-medium text-vault-muted mb-2 block uppercase tracking-wider">Name</label>
             <div className="relative">
               <input
                 value={name}
                 onChange={e => setName(e.target.value.slice(0, 40))}
                 placeholder="e.g. Family Trip 2025"
-                className="w-full px-3 py-2.5 bg-vault-surface border border-vault-border text-vault-text text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none transition-colors"
+                className="min-h-11 w-full px-3 py-2 bg-vault-surface border border-vault-border text-vault-text text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none transition-colors"
               />
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-vault-muted">{name.length}/40</span>
             </div>
           </div>
 
           <div>
-            <label className="text-xs font-medium text-vault-muted mb-1.5 block uppercase tracking-wider">Password</label>
+            <label className="text-xs font-medium text-vault-muted mb-2 block uppercase tracking-wider">Password</label>
             <div className="relative">
               <input
                 type={showPw ? 'text' : 'password'}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 placeholder="Strong password"
-                className="w-full px-3 py-2.5 pr-10 bg-vault-surface border border-vault-border text-vault-text text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none transition-colors"
+                className="min-h-11 w-full px-3 py-2 pr-10 bg-vault-surface border border-vault-border text-vault-text text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none transition-colors"
               />
-              <button onClick={() => setShowPw(!showPw)} className="absolute right-3 top-1/2 -translate-y-1/2 text-vault-muted hover:text-vault-text">
+              <button onClick={() => setShowPw(!showPw)} aria-label={showPw ? 'Hide password' : 'Show password'} className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-vault-muted transition-colors hover:text-vault-text">
                 {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
@@ -187,22 +187,22 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated }: Props) 
           </div>
 
           <div>
-            <label className="text-xs font-medium text-vault-muted mb-1.5 block uppercase tracking-wider">Confirm password</label>
+            <label className="text-xs font-medium text-vault-muted mb-2 block uppercase tracking-wider">Confirm password</label>
             <div className="relative">
               <input
                 type={showConfirm ? 'text' : 'password'}
                 value={confirmPassword}
                 onChange={e => setConfirmPassword(e.target.value)}
                 placeholder="Re-enter password"
-                className="w-full px-3 py-2.5 pr-14 bg-vault-surface border border-vault-border text-vault-text text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none transition-colors"
+                className="min-h-11 w-full px-3 py-2 pr-12 bg-vault-surface border border-vault-border text-vault-text text-sm placeholder:text-vault-muted/40 focus:border-vault-muted focus:outline-none transition-colors"
               />
-              <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+              <div className="absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-2">
                 {confirmPassword.length > 0 && (
                   passwordsMatch
                     ? <Check size={14} className="text-vault-success" />
                     : <X size={14} className="text-vault-danger" />
                 )}
-                <button onClick={() => setShowConfirm(!showConfirm)} className="text-vault-muted hover:text-vault-text">
+                <button onClick={() => setShowConfirm(!showConfirm)} aria-label={showConfirm ? 'Hide password' : 'Show password'} className="flex h-11 w-11 items-center justify-center text-vault-muted transition-colors hover:text-vault-text">
                   {showConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
@@ -224,7 +224,7 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated }: Props) 
                 role="switch"
                 aria-checked={biometricRequired}
                 onClick={() => setBiometricRequired((value) => !value)}
-                className={`relative w-10 h-5 flex-shrink-0 transition-colors ${biometricRequired ? 'bg-vault-accent' : 'bg-vault-border'}`}
+                className={`relative h-5 w-10 flex-shrink-0 transition-colors after:absolute after:-inset-3 after:content-[""] ${biometricRequired ? 'bg-vault-accent' : 'bg-vault-border'}`}
               >
                 <span
                   className={`absolute top-0.5 w-4 h-4 bg-vault-bg transition-transform ${biometricRequired ? 'translate-x-5' : 'translate-x-0.5'}`}
@@ -236,7 +236,7 @@ export function CreateVaultView({ onBack, onOpenVault, onVaultCreated }: Props) 
           <button
             onClick={handleCreate}
             disabled={!canSubmit || creating}
-            className="w-full py-2.5 bg-vault-accent text-vault-bg text-sm font-medium disabled:opacity-20 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
+            className="min-h-11 w-full bg-vault-accent px-4 py-2 text-vault-bg text-sm font-medium disabled:opacity-20 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
           >
             {creating ? (
               <span className="inline-flex items-center gap-2">

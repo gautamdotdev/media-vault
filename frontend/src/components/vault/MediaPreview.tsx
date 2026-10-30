@@ -173,7 +173,7 @@ function VaultVideoPreview({ media }: { media: MediaItem }) {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
-            className="absolute bottom-10 left-1/2 -translate-x-1/2 w-[90%] max-w-2xl bg-black/40 backdrop-blur-xl border border-white/10 rounded-2xl p-4 flex flex-col gap-4 z-[80]"
+            className="absolute bottom-[max(24px,env(safe-area-inset-bottom))] left-1/2 z-[80] flex w-[90%] max-w-2xl -translate-x-1/2 flex-col gap-4 rounded-2xl border border-white/10 bg-black/40 p-4 backdrop-blur-xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Progress Bar */}
@@ -193,11 +193,11 @@ function VaultVideoPreview({ media }: { media: MediaItem }) {
 
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-4">
-                <button onClick={togglePlay} className="text-white hover:text-vault-accent transition-colors">
+                <button onClick={togglePlay} aria-label={isPlaying ? "Pause" : "Play"} className="flex h-11 w-11 items-center justify-center text-white transition-colors hover:text-vault-accent">
                   {isPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" />}
                 </button>
                 <div className="flex items-center gap-2 group/volume">
-                  <button onClick={() => setIsMuted(!isMuted)} className="text-white hover:text-vault-accent transition-colors">
+                  <button onClick={() => setIsMuted(!isMuted)} aria-label={isMuted ? "Unmute" : "Mute"} className="flex h-11 w-11 items-center justify-center text-white transition-colors hover:text-vault-accent">
                     {isMuted || volume === 0 ? <VolumeX size={20} /> : <Volume2 size={20} />}
                   </button>
                   <input 
@@ -226,7 +226,8 @@ function VaultVideoPreview({ media }: { media: MediaItem }) {
               <div className="flex items-center gap-4">
                 <button 
                   onClick={() => videoRef.current?.requestFullscreen()} 
-                  className="text-white hover:text-vault-accent transition-colors"
+                  aria-label="Enter fullscreen"
+                  className="flex h-11 w-11 items-center justify-center text-white transition-colors hover:text-vault-accent"
                 >
                   <Maximize2 size={20} />
                 </button>
@@ -250,17 +251,44 @@ function VaultVideoPreview({ media }: { media: MediaItem }) {
 export function MediaPreview({ item, onClose, onNext, onPrev, hasNext, hasPrev, currentIndex, totalCount }: MediaPreviewProps) {
   const isImage = item.type === 'image' || /\.(heic|heif|jpg|jpeg|png|gif|webp)$/i.test(item.name);
   const isVideo = item.type === 'video' || /\.(mp4|mov|webm|avi)$/i.test(item.name);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    closeRef.current?.focus({ preventScroll: true });
+    const handler = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable) return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === 'ArrowRight' && hasNext) {
+        event.preventDefault();
+        onNext?.();
+      } else if (event.key === 'ArrowLeft' && hasPrev) {
+        event.preventDefault();
+        onPrev?.();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [onClose, onNext, onPrev, hasNext, hasPrev]);
 
   return (
     <motion.div 
+      role="dialog"
+      aria-modal="true"
+      aria-label={item.name}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2, ease: "easeOut" }}
-      className="fixed inset-0 z-[100] bg-[#050505]/95 backdrop-blur-2xl flex items-center justify-center overflow-hidden"
+      className="fixed inset-0 z-[100] flex h-dvh items-center justify-center overflow-hidden bg-[#050505]/95 backdrop-blur-2xl"
     >
       {/* Top Header */}
-      <div className="absolute top-0 left-0 right-0 h-20 px-6 flex items-center justify-between z-[110] bg-gradient-to-b from-black/60 to-transparent">
+      <div className="safe-top absolute inset-x-0 top-0 z-[110] flex min-h-16 items-center justify-between gap-4 bg-gradient-to-b from-black/60 to-transparent px-page py-3">
         <div className="flex flex-col">
           <h3 className="text-sm font-medium text-white/90 truncate max-w-[200px] sm:max-w-md">{item.name}</h3>
           <p className="text-[10px] text-white/40 font-mono tracking-wider uppercase">
@@ -269,8 +297,10 @@ export function MediaPreview({ item, onClose, onNext, onPrev, hasNext, hasPrev, 
         </div>
         
         <button 
+          ref={closeRef}
           onClick={onClose}
-          className="w-10 h-10 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-white/60 hover:text-white transition-all"
+          aria-label="Close preview"
+          className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-white/5 text-white/60 transition-all hover:bg-white/10 hover:text-white"
         >
           <X size={20} />
         </button>
@@ -281,7 +311,8 @@ export function MediaPreview({ item, onClose, onNext, onPrev, hasNext, hasPrev, 
         {hasPrev && (
           <button 
             onClick={(e) => { e.stopPropagation(); onPrev?.(); }}
-            className="w-12 h-12 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-white/40 hover:text-white transition-all pointer-events-auto"
+            aria-label="Previous item"
+            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full bg-white/5 text-white/40 transition-all hover:bg-white/10 hover:text-white"
           >
             <ChevronLeft size={24} />
           </button>
@@ -292,7 +323,8 @@ export function MediaPreview({ item, onClose, onNext, onPrev, hasNext, hasPrev, 
         {hasNext && (
           <button 
             onClick={(e) => { e.stopPropagation(); onNext?.(); }}
-            className="w-12 h-12 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-white/40 hover:text-white transition-all pointer-events-auto"
+            aria-label="Next item"
+            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full bg-white/5 text-white/40 transition-all hover:bg-white/10 hover:text-white"
           >
             <ChevronRight size={24} />
           </button>

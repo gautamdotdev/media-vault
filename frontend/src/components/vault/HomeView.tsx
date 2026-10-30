@@ -92,7 +92,7 @@ export function HomeView({ vaults, onOpenVault, onNavigate, isLoading }: HomeVie
             </div>
           </div>
         ) : vaultEntries.length === 0 ? (
-          <div className="mx-auto flex w-full max-w-3xl flex-col items-center justify-center gap-4 px-page py-24 text-center">
+          <div className="mx-auto flex w-full max-w-3xl flex-col items-center justify-center gap-4 px-page py-16 text-center">
             <Lock size={24} className="text-vault-muted" />
             <p className="text-sm text-vault-muted">No vaults yet</p>
             <button

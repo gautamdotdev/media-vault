@@ -15,6 +15,12 @@ interface BottomSheetProps {
   hideClose?: boolean;
   /** Optional element that receives focus when the sheet opens. */
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  /**
+   * Push a history entry so browser/hardware back dismisses the sheet. Disable
+   * for route-driven sheets: their own route already provides back behaviour,
+   * and a second entry would leave a duplicate page behind.
+   */
+  useHistory?: boolean;
 }
 
 const sheetCounter = { value: 0 };
@@ -39,18 +45,21 @@ export function BottomSheet({
   bodyClassName,
   hideClose,
   initialFocusRef,
+  useHistory = true,
 }: BottomSheetProps) {
   const panelRef = React.useRef<HTMLDivElement>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const dragRef = React.useRef<{ startY: number; delta: number; id: number } | null>(null);
   const [dragging, setDragging] = React.useState(false);
   const onOpenChangeRef = React.useRef(onOpenChange);
-  onOpenChangeRef.current = onOpenChange;
+  React.useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
 
   // Hardware/browser back closes the sheet, and closing it manually removes the
   // history entry it pushed. Escape is handled by Radix.
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !useHistory) return;
     const id = `mv-sheet-${++sheetCounter.value}`;
     let closedByPop = false;
 
@@ -72,7 +81,7 @@ export function BottomSheet({
         window.history.back();
       }
     };
-  }, [open]);
+  }, [open, useHistory]);
 
   React.useEffect(() => {
     if (open && initialFocusRef?.current) {
