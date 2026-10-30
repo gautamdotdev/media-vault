@@ -11,11 +11,12 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import heic2any from "heic2any";
 import { api, type UploadJob } from "@/lib/api";
 import { formatBytes, type UploadProgress, type UploadStage } from "@/lib/upload/uploadEngine";
+import { useOriginalQualityPreference } from "@/lib/upload/uploadPreferences";
 import { useUploadV2Store, type UploadV2Item } from "@/lib/upload/v2/uploadV2Store";
 import { cancelUploadV2Job } from "@/lib/upload/v2/uploadV2Engine";
+import { UploadQualityToggle } from "./UploadQualityToggle";
 
 export type UploadV2ResultSummary = {
   failed: number;
@@ -29,7 +30,7 @@ interface UploadViewV2Props {
   onUpload: (
     files: File[],
     onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
-    options?: { retryClientId?: string },
+    options?: { retryClientId?: string; originalQuality?: boolean },
   ) => Promise<UploadV2ResultSummary | void> | UploadV2ResultSummary | void;
   initialFiles?: File[];
 }
@@ -70,12 +71,12 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
   const clear = useUploadV2Store((state) => state.clear);
 
   const [uploading, setUploading] = useState(false);
-  const [converting, setConverting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingJobs, setPendingJobs] = useState<UploadJob[]>([]);
   const [retryTarget, setRetryTarget] = useState<string | null>(null);
+  const [originalQuality, setOriginalQuality] = useOriginalQualityPreference();
 
   const inputRef = useRef<HTMLInputElement>(null);
   const retryInputRef = useRef<HTMLInputElement>(null);
@@ -96,40 +97,17 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
     }
   }, [vaultId]);
 
-  const prepareFiles = useCallback(async (incoming: FileList | File[] | null) => {
+  const prepareFiles = useCallback((incoming: FileList | File[] | null) => {
     if (!incoming) return [];
-    const array = Array.isArray(incoming) ? incoming : Array.from(incoming);
-    const processed: File[] = [];
-    setConverting(true);
-    try {
-      for (const file of array) {
-        const ext = file.name.split(".").pop()?.toLowerCase();
-        if (ext === "heic" || ext === "heif") {
-          try {
-            const blob = await heic2any({ blob: file, toType: "image/jpeg", quality: 0.8 });
-            const converted = Array.isArray(blob) ? blob[0] : blob;
-            processed.push(
-              new File([converted], file.name.replace(/\.(heic|heif)$/i, ".jpg"), {
-                type: "image/jpeg",
-                lastModified: file.lastModified,
-              }),
-            );
-          } catch {
-            processed.push(file);
-          }
-        } else {
-          processed.push(file);
-        }
-      }
-    } finally {
-      setConverting(false);
-    }
-    return processed;
+    // HEIC conversion and image optimization now happen at upload time
+    // (`prepareFile`), so toggling "Original quality" applies to files that are
+    // already in the list. When original quality is on, files are untouched.
+    return Array.isArray(incoming) ? incoming : Array.from(incoming);
   }, []);
 
   const handleFiles = useCallback(
-    async (incoming: FileList | File[] | null) => {
-      const prepared = await prepareFiles(incoming);
+    (incoming: FileList | File[] | null) => {
+      const prepared = prepareFiles(incoming);
       if (prepared.length) {
         addFiles(vaultId, prepared);
         setUploadError(null);
@@ -174,6 +152,7 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
       const result = await onUpload(
         uploadable.map((item) => item.file as File),
         undefined,
+        { originalQuality },
       );
       const summary: UploadV2ResultSummary = result || { failed: 0 };
 
@@ -228,7 +207,7 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
     setUploadError(null);
     setNotice(null);
     try {
-      const result = await onUpload([file], undefined, { retryClientId: clientId });
+      const result = await onUpload([file], undefined, { retryClientId: clientId, originalQuality });
       const summary: UploadV2ResultSummary = result || { failed: 0 };
       if (summary.failed > 0) {
         setUploadError("That file failed again. Check your connection and try once more.");
@@ -267,12 +246,12 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
   };
 
   return (
-    <div className="flex h-screen flex-col bg-vault-bg">
-      <div className="flex h-14 items-center gap-3 border-b border-vault-border px-4">
+    <div className="flex h-dvh-app flex-col bg-vault-bg">
+      <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
         <button
           onClick={close}
           disabled={busy}
-          className="flex h-9 w-9 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
+          className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
         >
           <ArrowLeft size={20} />
         </button>
@@ -294,7 +273,7 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
         </div>
       )}
 
-      <div className="flex flex-1 flex-col overflow-y-auto px-4 pb-6 pt-6">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-page pb-6 pt-6">
         {pendingJobs.length > 0 && (
           <div className="mb-4 border border-vault-border bg-vault-surface">
             <div className="flex items-center gap-2 border-b border-vault-border px-3 py-2.5">
@@ -304,8 +283,9 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
               </p>
               <button
                 onClick={() => void refreshServerJobs()}
-                className="ml-auto text-vault-muted transition-colors hover:text-vault-text"
+                className="ml-auto flex h-11 w-11 items-center justify-center text-vault-muted transition-colors hover:text-vault-text"
                 title="Refresh pending uploads"
+                aria-label="Refresh pending uploads"
               >
                 <RefreshCw size={13} />
               </button>
@@ -321,8 +301,9 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
                   </div>
                   <button
                     onClick={() => void cancelServerJob(job)}
-                    className="text-vault-muted transition-colors hover:text-vault-danger"
+                    className="flex h-11 w-11 items-center justify-center text-vault-muted transition-colors hover:text-vault-danger"
                     title="Cancel upload"
+                    aria-label="Cancel upload"
                   >
                     <X size={14} />
                   </button>
@@ -337,36 +318,51 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
         )}
 
         {!busy && (
-          <div
-            onDragOver={(event) => {
-              event.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragging(false);
-              void handleFiles(event.dataTransfer.files);
-            }}
-            onClick={() => inputRef.current?.click()}
-            className={`cursor-pointer border border-dashed p-10 text-center transition-colors ${
-              dragging ? "border-vault-text bg-vault-elevated" : "border-vault-border hover:border-vault-muted"
-            }`}
-          >
-            <Upload size={24} className="mx-auto mb-3 text-vault-muted" />
-            <p className="text-sm text-vault-text">Drop files here or click to browse</p>
-            <p className="mt-1 text-xs text-vault-muted">
-              JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max · uploads survive flaky connections
-            </p>
-            <input
-              ref={inputRef}
-              type="file"
-              multiple
-              accept="image/*,video/*,.heic,.heif"
-              className="hidden"
-              onChange={(event) => void handleFiles(event.target.files)}
+          <>
+            <UploadQualityToggle
+              enabled={originalQuality}
+              disabled={busy}
+              onChange={(value) => {
+                setOriginalQuality(value);
+                setNotice(
+                  value
+                    ? "Original quality is on. Files will upload untouched — full resolution and original format."
+                    : null,
+                );
+              }}
             />
-          </div>
+
+            <div
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                void handleFiles(event.dataTransfer.files);
+              }}
+              onClick={() => inputRef.current?.click()}
+              className={`mt-3 cursor-pointer border border-dashed p-10 text-center transition-colors ${
+                dragging ? "border-vault-text bg-vault-elevated" : "border-vault-border hover:border-vault-muted"
+              }`}
+            >
+              <Upload size={24} className="mx-auto mb-3 text-vault-muted" />
+              <p className="text-sm text-vault-text">Drop files here or click to browse</p>
+              <p className="mt-1 text-xs text-vault-muted">
+                JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max · uploads survive flaky connections
+              </p>
+              <input
+                ref={inputRef}
+                type="file"
+                multiple
+                accept="image/*,video/*,.heic,.heif"
+                className="hidden"
+                onChange={(event) => void handleFiles(event.target.files)}
+              />
+            </div>
+          </>
         )}
 
         {items.length > 0 && (
@@ -471,20 +467,18 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
           <button
             onClick={close}
             disabled={busy}
-            className="flex-1 border border-vault-border py-2.5 text-sm text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-30"
+            className="min-h-11 flex-1 border border-vault-border px-4 py-2 text-sm text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-30"
           >
             {busy ? "Uploading…" : "Close"}
           </button>
           <button
             onClick={() => void startUpload()}
-            disabled={uploadable.length === 0 || busy || converting}
-            className="flex-1 bg-vault-accent py-2.5 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-30"
+            disabled={uploadable.length === 0 || busy}
+            className="min-h-11 flex-1 bg-vault-accent px-4 py-2 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-30"
           >
-            {converting
-              ? "Converting…"
-              : busy
-                ? `Uploading ${globalPercent}%`
-                : `Upload ${uploadable.length} file${uploadable.length === 1 ? "" : "s"}`}
+            {busy
+              ? `Uploading ${globalPercent}%`
+              : `Upload ${uploadable.length} file${uploadable.length === 1 ? "" : "s"}`}
           </button>
         </div>
       </div>

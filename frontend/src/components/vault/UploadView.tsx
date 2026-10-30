@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Upload, X, Check, FileImage, FileVideo } from 'lucide-react';
 import heic2any from 'heic2any';
 import type { UploadStage, UploadProgress } from '@/lib/upload/uploadEngine';
+import { useOriginalQualityPreference } from '@/lib/upload/uploadPreferences';
+import { UploadQualityToggle } from './UploadQualityToggle';
 
 type FileUploadState = 'idle' | 'queued' | 'preparing' | 'uploading' | 'saving' | 'done' | 'error';
 
@@ -60,7 +62,11 @@ function formatBytes(bytes: number): string {
 
 export function UploadView({ onClose, onUpload, initialFiles = [] }: {
   onClose: () => void;
-  onUpload: (files: File[], onProgress: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void) => Promise<{ failed: number }> | { failed: number } | void;
+  onUpload: (
+    files: File[],
+    onProgress: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
+    options?: { originalQuality?: boolean },
+  ) => Promise<{ failed: number }> | { failed: number } | void;
   initialFiles?: File[];
 }) {
   const [files, setFiles] = useState<File[]>([]);
@@ -69,6 +75,7 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
   const [dragging, setDragging] = useState(false);
   const [converting, setConverting] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [originalQuality, setOriginalQuality] = useOriginalQualityPreference();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = async (newFiles: FileList | null | File[]) => {
@@ -79,9 +86,13 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
 
     for (const file of array) {
       const ext = file.name.split('.').pop()?.toLowerCase();
-      if (ext === 'heic' || ext === 'heif') {
+      const isHeic = ext === 'heic' || ext === 'heif';
+      // Original quality uploads the HEIC bytes untouched; Cloudinary stores
+      // and converts them on delivery. Otherwise decode at the highest quality
+      // heic2any supports before the (separate) WebP optimization.
+      if (isHeic && !originalQuality) {
         try {
-          const blob = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.8 });
+          const blob = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.95 });
           const convertedBlob = Array.isArray(blob) ? blob[0] : blob;
           const newFile = new File([convertedBlob], file.name.replace(/\.(heic|heif)$/i, '.jpg'), { type: 'image/jpeg' });
           processedFiles.push(newFile);
@@ -130,7 +141,7 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
           };
           return next;
         });
-      });
+      }, { originalQuality });
       const failed = result?.failed ?? 0;
       if (failed > 0) {
         setUploadError(`${failed} file${failed === 1 ? '' : 's'} failed. The successful uploads were saved.`);
@@ -158,9 +169,9 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
   const aggregateEta = activeProgress.map(p => p.eta).find(Boolean);
 
   return (
-    <div className="flex flex-col h-screen bg-vault-bg">
-      <div className="flex items-center gap-3 px-4 h-14 border-b border-vault-border">
-        <button onClick={onClose} disabled={uploading} className="w-9 h-9 flex items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors disabled:opacity-40">
+    <div className="flex flex-col h-dvh-app bg-vault-bg">
+      <div className="safe-top flex min-h-14 flex-shrink-0 items-center gap-3 border-b border-vault-border px-page">
+        <button onClick={onClose} disabled={uploading} className="flex h-11 w-11 items-center justify-center text-vault-text hover:bg-vault-elevated transition-colors disabled:opacity-40">
           <ArrowLeft size={20} />
         </button>
         <span className="text-sm font-medium text-vault-text flex-1">Upload</span>
@@ -181,25 +192,32 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
         </div>
       )}
 
-      <div className="flex-1 flex flex-col px-4 pt-6 pb-6 overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-page pb-6 pt-6">
         {!uploading && (
-          <div
-            onDragOver={e => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={e => { e.preventDefault(); setDragging(false); void handleFiles(e.dataTransfer.files); }}
-            onClick={() => inputRef.current?.click()}
-            className={`border border-dashed p-10 text-center cursor-pointer transition-colors ${dragging ? 'border-vault-text bg-vault-elevated' : 'border-vault-border hover:border-vault-muted'
-              }`}
-          >
-            <Upload size={24} className="mx-auto text-vault-muted mb-3" />
-            <p className="text-sm text-vault-text">Drop files here or click to browse</p>
-            <p className="text-xs text-vault-muted mt-1">JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max</p>
-            <input ref={inputRef} type="file" multiple accept="image/*,video/*,.heic,.heif" className="hidden" onChange={e => void handleFiles(e.target.files)} />
-          </div>
+          <>
+            <UploadQualityToggle
+              enabled={originalQuality}
+              disabled={uploading}
+              onChange={setOriginalQuality}
+            />
+            <div
+              onDragOver={e => { e.preventDefault(); setDragging(true); }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={e => { e.preventDefault(); setDragging(false); void handleFiles(e.dataTransfer.files); }}
+              onClick={() => inputRef.current?.click()}
+              className={`mt-3 border border-dashed p-8 text-center cursor-pointer transition-colors ${dragging ? 'border-vault-text bg-vault-elevated' : 'border-vault-border hover:border-vault-muted'
+                }`}
+            >
+              <Upload size={24} className="mx-auto text-vault-muted mb-3" />
+              <p className="text-sm text-vault-text">Drop files here or click to browse</p>
+              <p className="text-xs text-vault-muted mt-1">JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max</p>
+              <input ref={inputRef} type="file" multiple accept="image/*,video/*,.heic,.heif" className="hidden" onChange={e => void handleFiles(e.target.files)} />
+            </div>
+          </>
         )}
 
         {files.length > 0 && (
-          <div className="mt-4 space-y-1.5">
+          <div className="mt-4 space-y-2">
             {files.map((f, idx) => {
               const prog = fileProgress[idx];
               const state: FileUploadState = prog?.state ?? 'idle';
@@ -208,12 +226,12 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
               const isVid = f.type.startsWith('video');
 
               return (
-                <div key={`${f.name}-${idx}`} className={`flex items-center gap-3 px-3 py-2.5 border transition-colors ${state === 'error' ? 'border-vault-danger/30 bg-vault-danger/5' :
+                <div key={`${f.name}-${idx}`} className={`flex min-h-14 items-center gap-3 border px-3 py-2 transition-colors ${state === 'error' ? 'border-vault-danger/30 bg-vault-danger/5' :
                   state === 'done' ? 'border-vault-success/20' :
                     'border-vault-border'
                   }`}>
                   {/* Thumbnail / type icon */}
-                  <div className="w-9 h-9 bg-vault-elevated flex items-center justify-center flex-shrink-0 overflow-hidden">
+                  <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center bg-vault-elevated flex items-center justify-center flex-shrink-0 overflow-hidden">
                     {isImg ? <ImageThumbPreview file={f} /> : isVid ? <VideoThumbPreview file={f} /> : <FileImage size={14} className="text-vault-muted" />}
                   </div>
 
@@ -294,13 +312,13 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
         )}
 
         <div className="mt-auto pt-5 flex gap-2">
-          <button onClick={onClose} disabled={uploading} className="flex-1 py-2.5 border border-vault-border text-vault-text text-sm hover:bg-vault-elevated transition-colors disabled:opacity-30">
+          <button onClick={onClose} disabled={uploading} className="min-h-11 flex-1 border border-vault-border px-4 py-2 text-sm text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-30">
             Cancel
           </button>
           <button
             onClick={handleUpload}
             disabled={files.length === 0 || uploading || converting}
-            className="flex-1 py-2.5 bg-vault-accent text-vault-bg text-sm font-medium disabled:opacity-30 hover:opacity-90 transition-opacity"
+            className="min-h-11 flex-1 bg-vault-accent px-4 py-2 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-30"
           >
             {converting ? 'Converting...' : uploading ? `Uploading ${globalPercent}%` : `Upload ${files.length} file${files.length !== 1 ? 's' : ''}`}
           </button>

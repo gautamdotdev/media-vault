@@ -1,5 +1,6 @@
-import * as Compression from "browser-image-compression";
 import { api, type UploadSignatureResponse } from "./api";
+import { compressImage } from "./upload/mediaProcessing";
+import { getOriginalQualityPreference } from "./upload/uploadPreferences";
 import {
   enqueueUpload,
   getQueueStats,
@@ -19,7 +20,7 @@ import {
   removeQueuedUpload,
 } from "./upload/offlineUploadStore";
 
-const MAX_DIMENSION = 1920;
+export { compressImage };
 
 export type { UploadProgress, UploadStage, UploadResult };
 
@@ -42,6 +43,8 @@ export interface UploadProgressCallback {
 export interface UploadBatchOptions {
   files: File[];
   vaultId: string;
+  /** Upload the original bytes without compression or format conversion. */
+  originalQuality?: boolean;
   onProgress?: UploadProgressCallback;
   onFileComplete?: (media: UploadedMedia, fileIndex: number) => void | Promise<void>;
   signal?: AbortSignal;
@@ -51,29 +54,6 @@ export interface UploadBatchResult {
   media: UploadedMedia[];
   failed: Array<{ file: File; fileIndex: number; error: Error }>;
   aborted: boolean;
-}
-
-export async function compressImage(file: File): Promise<File> {
-  if (!file.type.startsWith("image/") || file.type === "image/gif") {
-    return file;
-  }
-
-  try {
-    const compressed = await Compression.default(file, {
-      maxSizeMB: 1,
-      maxWidthOrHeight: MAX_DIMENSION,
-      useWebWorker: true,
-      fileType: "image/webp",
-      initialQuality: 0.8,
-    });
-    return new File([compressed], file.name.replace(/\.[^.]+$/, ".webp"), {
-      type: "image/webp",
-      lastModified: file.lastModified,
-    });
-  } catch (error) {
-    console.warn("Image compression failed; uploading original", error);
-    return file;
-  }
 }
 
 function toTaskParams(response: UploadSignatureResponse): UploadTaskParams {
@@ -97,6 +77,7 @@ async function uploadOne(
   taskId: string,
   onProgress: UploadProgressCallback | undefined,
   signal: AbortSignal,
+  originalQuality = getOriginalQualityPreference(),
 ): Promise<UploadedMedia> {
   const isVideo = file.type.startsWith("video/");
   const resourceType = isVideo ? "video" : "image";
@@ -107,17 +88,17 @@ async function uploadOne(
     percentage: 0,
   });
 
-  const compressedFile = await compressImage(file);
+  const preparedFile = await compressImage(file, { preserveOriginal: originalQuality });
 
-  await persistQueuedUpload(compressedFile, vaultId, taskId);
+  await persistQueuedUpload(preparedFile, vaultId, taskId);
 
   let baseParams: UploadTaskParams | null = null;
 
   const getParams = async (): Promise<UploadTaskParams> => {
     const response = await api.getUploadSignature({
       vaultId,
-      fileName: compressedFile.name,
-      fileSize: compressedFile.size,
+      fileName: preparedFile.name,
+      fileSize: preparedFile.size,
       resourceType,
     });
     baseParams = toTaskParams(response);
@@ -134,7 +115,7 @@ async function uploadOne(
       publicId: baseParams.public_id,
       chunkIndex,
       totalChunks,
-      fileSize: compressedFile.size,
+      fileSize: preparedFile.size,
       resourceType,
     });
     return toTaskParams(response);
@@ -142,7 +123,7 @@ async function uploadOne(
 
   return new Promise<UploadedMedia>((resolve, reject) => {
     enqueueUpload({
-      file: compressedFile,
+      file: preparedFile,
       vaultId,
       taskId,
       getParams,
@@ -150,12 +131,12 @@ async function uploadOne(
       onProgress: (stage, progress) => onProgress?.(fileIndex, stage, progress),
       onComplete: async (result) => {
         try {
-          const duration = isVideo ? await getVideoDuration(compressedFile) : undefined;
+          const duration = isVideo ? await getVideoDuration(preparedFile) : undefined;
           const media: UploadedMedia = {
             id: crypto.randomUUID(),
             type: isVideo ? "video" : "image",
             name: file.name,
-            size: formatBytes(compressedFile.size),
+            size: formatBytes(preparedFile.size),
             date: new Date().toISOString(),
             url: result.secure_url,
             public_id: result.public_id,
@@ -172,7 +153,7 @@ async function uploadOne(
         await incrementQueuedUploadAttempts(taskId).catch(() => undefined);
         onProgress?.(fileIndex, "error", {
           loaded: 0,
-          total: compressedFile.size,
+          total: preparedFile.size,
           percentage: 0,
         });
         reject(error);
@@ -185,7 +166,7 @@ async function uploadOne(
 export async function uploadFilesToCloudinary(
   options: UploadBatchOptions,
 ): Promise<UploadBatchResult> {
-  const { files, vaultId, onProgress, onFileComplete, signal } = options;
+  const { files, vaultId, originalQuality, onProgress, onFileComplete, signal } = options;
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener("abort", abort, { once: true });
@@ -205,6 +186,7 @@ export async function uploadFilesToCloudinary(
           taskId,
           onProgress,
           controller.signal,
+          originalQuality,
         );
         media.push(uploaded);
         await onFileComplete?.(uploaded, fileIndex);

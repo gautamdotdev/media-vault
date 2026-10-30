@@ -8,7 +8,8 @@ import {
   type UploadProgress,
   type UploadStage,
 } from "../uploadEngine";
-import { compressImage } from "../../cloudinaryUpload";
+import { compressImage } from "../mediaProcessing";
+import { getOriginalQualityPreference } from "../uploadPreferences";
 import {
   persistQueuedUpload,
   requestPersistentStorage,
@@ -21,6 +22,16 @@ const CHUNK_SIZE = 6 * 1024 * 1024;
 const SINGLE_UPLOAD_THRESHOLD = 20 * 1024 * 1024;
 const SIGNATURE_REFRESH_AFTER_MS = 50 * 60 * 1000;
 
+/** Network retries are intentionally generous: original-quality files are
+ * large and a flaky mobile connection should not force a manual re-select. */
+const NETWORK_RETRY = {
+  retries: 4,
+  factor: 2,
+  minTimeout: 1200,
+  maxTimeout: 20000,
+  randomize: true,
+} as const;
+
 const imageQueue = new PQueue({ concurrency: deviceProfile.imageConcurrency });
 const videoQueue = new PQueue({ concurrency: deviceProfile.videoConcurrency });
 /** Image compression is CPU-bound, so it gets its own small queue. */
@@ -29,6 +40,11 @@ const prepareQueue = new PQueue({ concurrency: 2 });
 export interface UploadV2Options {
   vaultId: string;
   files: File[];
+  /**
+   * Upload the untouched original bytes (full resolution, original format).
+   * Defaults to the persisted upload preference.
+   */
+  originalQuality?: boolean;
   /** Retry an existing item instead of creating a new one. */
   retryClientId?: string;
   onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void;
@@ -81,6 +97,35 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
       window.clearTimeout(timer);
       reject(new DOMException("Upload aborted", "AbortError"));
     };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * While the device is offline, wait for the `online` event (bounded by
+ * `timeoutMs`) instead of burning retries on requests that cannot succeed.
+ */
+function waitForOnline(signal: AbortSignal, timeoutMs = 15000): Promise<void> {
+  if (typeof navigator === "undefined" || navigator.onLine) return Promise.resolve();
+
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(finish, timeoutMs);
+
+    function cleanup() {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", finish);
+      signal.removeEventListener("abort", onAbort);
+    }
+    function finish() {
+      cleanup();
+      resolve();
+    }
+    function onAbort() {
+      cleanup();
+      reject(new DOMException("Upload aborted", "AbortError"));
+    }
+
+    window.addEventListener("online", finish, { once: true });
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }
@@ -220,7 +265,10 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
     }
   };
 
-  const chunked = job.chunked && (file.size > SINGLE_UPLOAD_THRESHOLD || job.totalChunks > 1);
+  // Decide from the bytes actually being uploaded: a retry may switch from an
+  // optimized file to the (larger) original in "Original quality" mode while
+  // reusing the same server job.
+  const chunked = file.size > SINGLE_UPLOAD_THRESHOLD;
 
   if (!chunked) {
     const formData = new FormData();
@@ -240,10 +288,7 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
           signal,
         ),
       {
-        retries: 3,
-        factor: 2,
-        minTimeout: 1000,
-        maxTimeout: 12000,
+        ...NETWORK_RETRY,
         onFailedAttempt: (error) => {
           if (signal.aborted || !isRetryable(error)) throw error;
         },
@@ -278,10 +323,7 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
           signal,
         ),
       {
-        retries: 3,
-        factor: 2,
-        minTimeout: 1000,
-        maxTimeout: 12000,
+        ...NETWORK_RETRY,
         onFailedAttempt: (error) => {
           if (signal.aborted || !isRetryable(error)) throw error;
         },
@@ -477,7 +519,11 @@ async function processJob({
       }
 
       if (isRetryable(lastError) && round < 2) {
-        await sleep(1200 * (round + 1), signal);
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          await waitForOnline(signal);
+        } else {
+          await sleep(1200 * (round + 1), signal);
+        }
         continue;
       }
 
@@ -574,9 +620,9 @@ function entriesForFiles(vaultId: string, files: File[], retryClientId?: string)
   return entries.filter((entry): entry is Entry => Boolean(entry));
 }
 
-async function prepareFile(file: File): Promise<File> {
+async function prepareFile(file: File, originalQuality: boolean): Promise<File> {
+  if (originalQuality) return file;
   if (!deviceProfile.compressImages) return file;
-  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
   return compressImage(file);
 }
 
@@ -590,6 +636,7 @@ async function prepareFile(file: File): Promise<File> {
  */
 export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2Result> {
   const { vaultId, files, retryClientId, onProgress, onFileComplete } = options;
+  const originalQuality = options.originalQuality ?? getOriginalQualityPreference();
   const controller = new AbortController();
   const abort = () => controller.abort();
   options.signal?.addEventListener("abort", abort, { once: true });
@@ -621,24 +668,32 @@ export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2R
     }
 
     // Compress images before asking the server for a job, so the job records
-    // the size that will actually be uploaded. Two at a time keeps the CPU busy
-    // without freezing the tab, and results are written by index so the server
-    // still receives the files in the order the user picked them.
-    const prepared = new Array<Entry>(entries.length);
-    try {
-      await Promise.all(
-        entries.map((entry, index) =>
-          prepareQueue.add(async () => {
-            assertNotAborted(signal);
-            const file = await prepareFile(entry.file);
-            assertNotAborted(signal);
-            prepared[index] = { ...entry, file };
-          }),
-        ),
-      );
-    } catch (error) {
-      prepareQueue.clear();
-      throw error;
+    // the size that will actually be uploaded. In original-quality mode the
+    // files bypass this queue entirely and are uploaded byte-for-byte. Two at
+    // a time keeps the CPU busy without freezing the tab, and results are
+    // written by index so the server still receives the files in the order the
+    // user picked them.
+    let prepared: Entry[];
+    if (originalQuality) {
+      prepared = entries;
+    } else {
+      const preparedByIndex = new Array<Entry>(entries.length);
+      try {
+        await Promise.all(
+          entries.map((entry, index) =>
+            prepareQueue.add(async () => {
+              assertNotAborted(signal);
+              const file = await prepareFile(entry.file, originalQuality);
+              assertNotAborted(signal);
+              preparedByIndex[index] = { ...entry, file };
+            }),
+          ),
+        );
+      } catch (error) {
+        prepareQueue.clear();
+        throw error;
+      }
+      prepared = preparedByIndex;
     }
 
     const batchId = uuid();
@@ -668,10 +723,8 @@ export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2R
             files: slice,
           }),
         {
+          ...NETWORK_RETRY,
           retries: 2,
-          factor: 2,
-          minTimeout: 1000,
-          maxTimeout: 6000,
           onFailedAttempt: (error) => {
             if (signal.aborted || !isRetryable(error)) throw error;
           },

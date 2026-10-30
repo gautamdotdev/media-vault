@@ -1,4 +1,5 @@
 import PQueue from "p-queue";
+import { decodeHeicLosslessly, isHeicFile } from "../mediaProcessing";
 import { deviceProfile } from "./deviceProfile";
 
 /**
@@ -36,6 +37,11 @@ function canvasThumb(source: CanvasImageSource, width: number, height: number): 
  * selecting 50 photos stall the tab.
  */
 async function imageThumbnail(file: File): Promise<string | null> {
+  // Chrome/Firefox cannot decode HEIC, so decode it losslessly to PNG first.
+  if (isHeicFile(file)) {
+    file = await decodeHeicLosslessly(file);
+  }
+
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file, {
