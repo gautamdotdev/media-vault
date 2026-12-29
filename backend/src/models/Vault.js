@@ -1,5 +1,19 @@
 import mongoose from "mongoose";
 
+const replicaSchema = new mongoose.Schema(
+  {
+    provider: { type: String, enum: ["cloudinary", "r2"], default: "cloudinary" },
+    storageAccountKey: { type: String, required: true },
+    publicId: { type: String, required: true },
+    url: { type: String, default: null },
+    resourceType: { type: String, default: "image" },
+    format: { type: String, default: null },
+    sizeBytes: { type: Number, default: 0 },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 const mediaSchema = new mongoose.Schema(
   {
     type: { type: String, enum: ["image", "video"], required: true },
@@ -19,19 +33,37 @@ const mediaSchema = new mongoose.Schema(
     height: { type: Number, default: null },
     uploadJobId: { type: String, default: null },
     migratedFrom: { type: Object, default: null },
+    // --- folders + replicated storage + trash ---
+    folderId: { type: String, default: null, index: true },
+    replicas: { type: [replicaSchema], default: [] },
+    trashedAt: { type: Date, default: null },
+    trashExpiresAt: { type: Date, default: null },
+    trashPreviousFolderId: { type: String, default: null },
+    deletedVia: { type: String, default: null },
   },
   { timestamps: true, bufferCommands: false },
 );
 
+const folderSchema = new mongoose.Schema(
+  {
+    folderId: { type: String, required: true },
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 const vaultSchema = new mongoose.Schema(
   {
-    vaultId: { type: String, unique: true, index: true, required: true },
+    vaultId: { type: String, unique: true, required: true },
     name: { type: String, required: true },
     description: { type: String, default: "" },
     password: { type: String, required: true },
     themeColor: { type: String, default: "#ffffff" },
     media: [mediaSchema],
-    shareCode: { type: String, unique: true, sparse: true, index: true },
+    folders: { type: [folderSchema], default: [] },
+    shareCode: { type: String, unique: true, sparse: true },
     shareEnabled: { type: Boolean, default: false },
     shareConfig: {
       type: { type: String, enum: ["full", "selected"], default: "full" },
@@ -54,6 +86,13 @@ const vaultSchema = new mongoose.Schema(
       failedAttempts: { type: Number, default: 0 },
       lockedUntil: { type: Date, default: null },
     },
+    // --- email recovery ---
+    recoveryEmail: { type: String, default: null, lowercase: true, trim: true },
+    recoveryTokenHash: { type: String, default: null },
+    recoveryTokenExpiresAt: { type: Date, default: null },
+    // --- scheduled destruction ---
+    scheduledDestroyAt: { type: Date, default: null, index: true },
+    scheduledDestroyRequestedAt: { type: Date, default: null },
     // --- v2 additive fields ---
     storageAccountKey: { type: String, default: null },
     storagePin: { type: String, default: null },
@@ -64,5 +103,6 @@ const vaultSchema = new mongoose.Schema(
 );
 
 vaultSchema.index({ destroyedAt: 1 }, { sparse: true });
+vaultSchema.index({ "media.trashExpiresAt": 1 }, { sparse: true });
 
 export const Vault = mongoose.model("Vault", vaultSchema);
