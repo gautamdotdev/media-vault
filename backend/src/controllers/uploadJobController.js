@@ -23,9 +23,9 @@ async function assertActiveVault(vaultId) {
 }
 
 export const createUploadJobs = asyncHandler(async (req, res) => {
-  const { vaultId, batchId, deviceId, deviceName, files } = req.body;
+  const { vaultId, batchId, deviceId, deviceName, folderId, files } = req.body;
   await assertActiveVault(vaultId);
-  const jobs = await createJobs({ vaultId, batchId, deviceId, deviceName, files });
+  const jobs = await createJobs({ vaultId, batchId, deviceId, deviceName, folderId, files });
   void maybeSweep();
   res.status(201).json({ success: true, jobs });
 });
