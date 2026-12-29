@@ -3,19 +3,32 @@ import {
   accessVault,
   batchSyncVaults,
   clearAllMedia,
+  clearTrash,
+  createFolder,
   createVault,
+  deleteFolder,
   deleteMedia,
+  deleteTrashNow,
   destroyVault,
   getHealth,
+  getTrash,
   getVaultBySession,
   getVaultMedia,
   getVaults,
   getActivityLogs,
+  listFolders,
+  moveMediaToFolder,
   recordClientActivity,
+  requestEmailRecovery,
+  restoreTrashItems,
+  setRecoveryEmail,
   toggleStar,
+  updateDestructionSchedule,
+  updateFolder,
   updateVault,
   uploadMedia,
   updateShareSettings,
+  verifyEmailRecovery,
 } from "../controllers/vaultController.js";
 import { requireSession } from "../middleware/authMiddleware.js";
 import { accessLimiter } from "../middleware/rateLimiters.js";
@@ -27,10 +40,18 @@ import {
   clientActivitySchema,
   createVaultSchema,
   deleteMediaSchema,
+  destructionScheduleSchema,
+  folderNameSchema,
+  folderParams,
   getMediaQuerySchema,
   getVaultsQuerySchema,
+  moveMediaFolderSchema,
+  recoveryEmailSchema,
+  recoveryRequestSchema,
+  recoveryVerifySchema,
   shareSettingsSchema,
   toggleStarParams,
+  trashIdsSchema,
   updateVaultSchema,
   uploadMediaSchema,
   vaultIdParams,
@@ -59,6 +80,18 @@ router.post(
   validate({ body: batchSyncSchema }),
   requireSession,
   batchSyncVaults,
+);
+router.post(
+  "/vaults/recovery/request",
+  accessLimiter,
+  validate({ body: recoveryRequestSchema }),
+  requestEmailRecovery,
+);
+router.post(
+  "/vaults/recovery/verify",
+  accessLimiter,
+  validate({ body: recoveryVerifySchema }),
+  verifyEmailRecovery,
 );
 
 // Authenticated vault routes
@@ -104,6 +137,12 @@ router.patch(
   requireSession,
   toggleStar,
 );
+router.patch(
+  "/vaults/:vaultId/media/folder",
+  validate({ params: vaultIdParams, body: moveMediaFolderSchema }),
+  requireSession,
+  moveMediaToFolder,
+);
 router.delete(
   "/vaults/:vaultId/media",
   validate({ params: vaultIdParams, body: deleteMediaSchema }),
@@ -115,6 +154,69 @@ router.delete(
   validate({ params: vaultIdParams }),
   requireSession,
   clearAllMedia,
+);
+// Folders
+router.get(
+  "/vaults/:vaultId/folders",
+  validate({ params: vaultIdParams }),
+  requireSession,
+  listFolders,
+);
+router.post(
+  "/vaults/:vaultId/folders",
+  validate({ params: vaultIdParams, body: folderNameSchema }),
+  requireSession,
+  createFolder,
+);
+router.patch(
+  "/vaults/:vaultId/folders/:folderId",
+  validate({ params: folderParams, body: folderNameSchema }),
+  requireSession,
+  updateFolder,
+);
+router.delete(
+  "/vaults/:vaultId/folders/:folderId",
+  validate({ params: folderParams }),
+  requireSession,
+  deleteFolder,
+);
+// Trash
+router.get(
+  "/vaults/:vaultId/trash",
+  validate({ params: vaultIdParams }),
+  requireSession,
+  getTrash,
+);
+router.post(
+  "/vaults/:vaultId/trash/restore",
+  validate({ params: vaultIdParams, body: trashIdsSchema }),
+  requireSession,
+  restoreTrashItems,
+);
+router.post(
+  "/vaults/:vaultId/trash/delete-now",
+  validate({ params: vaultIdParams, body: trashIdsSchema }),
+  requireSession,
+  deleteTrashNow,
+);
+router.delete(
+  "/vaults/:vaultId/trash",
+  validate({ params: vaultIdParams }),
+  requireSession,
+  clearTrash,
+);
+// Recovery email + scheduled destruction
+router.put(
+  "/vaults/:vaultId/recovery-email",
+  validate({ params: vaultIdParams, body: recoveryEmailSchema }),
+  requireSession,
+  setRecoveryEmail,
+);
+router.put(
+  "/vaults/:vaultId/destruction-schedule",
+  validate({ params: vaultIdParams, body: destructionScheduleSchema }),
+  requireSession,
+  updateDestructionSchedule,
 );
 router.delete(
   "/vaults/:vaultId",
