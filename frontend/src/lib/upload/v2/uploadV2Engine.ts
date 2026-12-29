@@ -416,7 +416,7 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
           baseUrl,
           formData,
           {
-            "X-Unique-Upload-Id": signature!.public_id,
+            "X-Unique-Upload-Id": job.uploadId,
             "Content-Range": `bytes ${chunk.start}-${chunk.end - 1}/${file.size}`,
           },
           (loaded) => onBytes(chunk.start + Math.min(loaded, chunk.blob.size)),

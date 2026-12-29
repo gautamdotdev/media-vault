@@ -109,6 +109,7 @@ export const getChunkedUploadSignature = asyncHandler(async (req, res) => {
     cloud_name: cloudName,
     resource_type: normalizeResourceType(resourceType),
     public_id: publicId,
+    upload_id: job?.uploadId || publicId,
     chunk_size: CHUNK_SIZE,
     total_chunks: chunkCount,
     ...(job ? { job_id: job.jobId } : {}),

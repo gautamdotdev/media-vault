@@ -27,6 +27,7 @@ export interface UploadTaskParams {
   cloud_name: string;
   resource_type: string;
   public_id: string;
+  upload_id: string;
   chunked: boolean;
   chunk_size: number;
   total_chunks: number;
@@ -265,7 +266,7 @@ async function uploadChunked(
 
     const url = `https://api.cloudinary.com/v1_1/${params.cloud_name}/${params.resource_type}/upload`;
     const headers = {
-      "X-Unique-Upload-Id": params.public_id,
+      "X-Unique-Upload-Id": params.upload_id,
       "Content-Range": `bytes ${chunk.start}-${chunk.end - 1}/${task.file.size}`,
     };
 

@@ -218,6 +218,7 @@ export interface UploadSignatureResponse {
   headers?: Record<string, string>;
   resource_type: string;
   public_id: string;
+  upload_id?: string;
   chunked: boolean;
   chunk_size: number;
   total_chunks: number;
