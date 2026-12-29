@@ -47,6 +47,8 @@ export interface UploadV2Options {
   originalQuality?: boolean;
   /** Retry an existing item instead of creating a new one. */
   retryClientId?: string;
+  /** Place uploaded files in this folder (null/undefined = vault root). */
+  folderId?: string | null;
   onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void;
   onFileComplete?: (
     media: MediaItem,
@@ -208,6 +210,56 @@ function xhrUpload(
   });
 }
 
+function xhrPut(
+  url: string,
+  file: File,
+  headers: Record<string, string>,
+  onProgress: (loaded: number, total: number) => void,
+  signal: AbortSignal,
+): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    const cleanup = () => signal.removeEventListener("abort", abort);
+
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) onProgress(event.loaded, event.total);
+    });
+
+    xhr.addEventListener("load", () => {
+      cleanup();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve({ uploaded: true });
+        return;
+      }
+      let message = `Upload failed (${xhr.status})`;
+      try {
+        const body = JSON.parse(xhr.responseText);
+        message = body?.error?.message || body?.message || message;
+      } catch {
+        const match = /<Message>([^<]+)<\/Message>/i.exec(xhr.responseText || "");
+        if (match) message = match[1];
+      }
+      const error = new Error(message) as Error & { status?: number };
+      error.status = xhr.status;
+      reject(error);
+    });
+    xhr.addEventListener("error", () => {
+      cleanup();
+      reject(new Error("Network error during upload"));
+    });
+    xhr.addEventListener("abort", () => {
+      cleanup();
+      reject(new DOMException("Upload aborted", "AbortError"));
+    });
+
+    xhr.open("PUT", url);
+    Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value));
+    xhr.send(file);
+  });
+}
+
 function createChunks(file: File, chunkSize: number) {
   const size = chunkSize > 0 ? chunkSize : CHUNK_SIZE;
   const total = Math.max(1, Math.ceil(file.size / size));
@@ -250,6 +302,27 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
   let signature = job.signature;
   if (!signature) signature = await getSignature();
   if (!signature) throw new Error("Upload signature missing");
+
+  const provider = signature.provider || "cloudinary";
+  if (provider === "r2" || signature.upload_url) {
+    if (!signature.upload_url) throw new Error("R2 upload URL missing from signature");
+    return pRetry(
+      () =>
+        xhrPut(
+          signature!.upload_url as string,
+          file,
+          signature!.headers || {},
+          (loaded, total) => onBytes(Math.min(loaded, file.size, total || file.size)),
+          signal,
+        ),
+      {
+        ...NETWORK_RETRY,
+        onFailedAttempt: (error) => {
+          if (signal.aborted || !isRetryable(error)) throw error;
+        },
+      },
+    );
+  }
 
   const resourceType =
     job.resourceType === "video" || (job.resourceType === "auto" && file.type.startsWith("video/"))
@@ -462,7 +535,10 @@ async function processJob({
         },
       });
 
-      if (!response?.public_id && !response?.secure_url) {
+      const provider = currentJob.signature?.provider || "cloudinary";
+      if (provider === "r2") {
+        if (!response?.uploaded) throw new Error("Storage did not confirm the upload");
+      } else if (!response?.public_id && !response?.secure_url) {
         throw new Error("Cloudinary did not confirm the upload");
       }
 
@@ -635,7 +711,7 @@ async function prepareFile(file: File, originalQuality: boolean): Promise<File> 
  * persisted in Dexie only when the browser has enough quota.
  */
 export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2Result> {
-  const { vaultId, files, retryClientId, onProgress, onFileComplete } = options;
+  const { vaultId, files, retryClientId, folderId = null, onProgress, onFileComplete } = options;
   const originalQuality = options.originalQuality ?? getOriginalQualityPreference();
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -707,6 +783,7 @@ export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2R
       resourceType: entry.file.type.startsWith("video/") ? "video" : "image",
       lastModified: entry.file.lastModified,
       fingerprint: `${entry.originalName}|${entry.file.size}|${entry.file.lastModified}`,
+      folderId: folderId || null,
     }));
 
     const deviceHeaders = getDeviceHeaders();
@@ -720,6 +797,7 @@ export async function uploadV2Files(options: UploadV2Options): Promise<UploadV2R
             batchId,
             deviceId: getDeviceId(),
             deviceName: deviceHeaders["X-Client-Device-Name"] || null,
+            folderId: folderId || null,
             files: slice,
           }),
         {
