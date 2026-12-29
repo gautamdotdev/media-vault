@@ -39,8 +39,9 @@ export const adminArchiveQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100000).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   search: z.string().max(200).optional(),
-  status: z.enum(["archived", "restored", "all"]).optional(),
-  moveState: z.enum(["pending", "moved", "failed", "all"]).optional(),
+  status: z.enum(["archived", "deleted", "restored", "all"]).optional(),
+  moveState: z.enum(["pending", "moved", "failed", "kept", "all"]).optional(),
+  deletedVia: z.string().max(60).optional(),
   sort: z.enum(["newest", "oldest", "largest"]).optional(),
 });
 
