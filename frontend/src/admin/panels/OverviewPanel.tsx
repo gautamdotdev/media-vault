@@ -2,21 +2,13 @@ import { useState } from "react";
 import {
   Activity,
   Archive,
-  CheckCircle2,
-  Clock,
   Database,
   HardDrive,
   Inbox,
-  LayoutDashboard,
-  ListChecks,
-  LogOut,
-  MoreHorizontal,
   RefreshCw,
-  ScrollText,
-  Settings,
-  ShieldAlert,
+  Server,
   ShieldCheck,
-  X,
+  Trash2,
 } from "lucide-react";
 import { adminApi } from "../adminApi";
 import { formatBytes, formatDate, formatRelative } from "../format";
@@ -26,6 +18,7 @@ import {
   AdminButton,
   AdminCard,
   AdminError,
+  AdminLoading,
   AdminStat,
   UsageBar,
   statusTone,
@@ -89,7 +82,7 @@ export function OverviewPanel() {
         />
         <AdminStat
           label="Trash items"
-          value={stats.trashItems}
+          value={overview.vaults.trashItems}
           sub={`${formatBytes(overview.deletedMedia.bytes)} retained`}
         />
         <AdminStat

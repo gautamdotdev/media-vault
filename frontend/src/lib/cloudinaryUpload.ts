@@ -59,6 +59,16 @@ export interface UploadBatchResult {
 }
 
 function toTaskParams(response: UploadSignatureResponse): UploadTaskParams {
+  if (
+    response.provider === "r2" ||
+    !response.signature ||
+    typeof response.timestamp !== "number" ||
+    !response.api_key ||
+    !response.cloud_name
+  ) {
+    throw new Error("Cloudinary upload signature is incomplete");
+  }
+
   return {
     signature: response.signature,
     timestamp: response.timestamp,

@@ -298,6 +298,30 @@ interface PushAssetOptions {
   onBytes: (bytes: number) => void;
 }
 
+function getCloudinarySignatureFields(
+  signature: NonNullable<UploadJob["signature"]>,
+): { apiKey: string; timestamp: number; signature: string; publicId: string; cloudName: string } {
+  if (
+    signature.provider === "r2" ||
+    signature.upload_url ||
+    !signature.api_key ||
+    typeof signature.timestamp !== "number" ||
+    !signature.signature ||
+    !signature.public_id ||
+    !signature.cloud_name
+  ) {
+    throw new Error("Cloudinary upload signature is incomplete");
+  }
+
+  return {
+    apiKey: signature.api_key,
+    timestamp: signature.timestamp,
+    signature: signature.signature,
+    publicId: signature.public_id,
+    cloudName: signature.cloud_name,
+  };
+}
+
 async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAssetOptions): Promise<any> {
   let signature = job.signature;
   if (!signature) signature = await getSignature();
@@ -328,13 +352,16 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
     job.resourceType === "video" || (job.resourceType === "auto" && file.type.startsWith("video/"))
       ? "video"
       : "image";
-  const baseUrl = `https://api.cloudinary.com/v1_1/${signature.cloud_name}/${resourceType}/upload`;
+  let cloudinaryFields = getCloudinarySignatureFields(signature);
+  const baseUrl = `https://api.cloudinary.com/v1_1/${cloudinaryFields.cloudName}/${resourceType}/upload`;
 
   const refreshIfStale = async () => {
-    if (!signature) return;
-    const timestampMs = Number(signature.timestamp) * 1000;
+    const timestampMs = cloudinaryFields.timestamp * 1000;
     if (Date.now() - timestampMs > SIGNATURE_REFRESH_AFTER_MS) {
-      signature = (await getSignature()) || signature;
+      const refreshed = await getSignature();
+      if (!refreshed) throw new Error("Upload signature refresh failed");
+      signature = refreshed;
+      cloudinaryFields = getCloudinarySignatureFields(refreshed);
     }
   };
 
@@ -346,10 +373,10 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
   if (!chunked) {
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("api_key", signature.api_key);
-    formData.append("timestamp", String(signature.timestamp));
-    formData.append("signature", signature.signature);
-    formData.append("public_id", signature.public_id);
+    formData.append("api_key", cloudinaryFields.apiKey);
+    formData.append("timestamp", String(cloudinaryFields.timestamp));
+    formData.append("signature", cloudinaryFields.signature);
+    formData.append("public_id", cloudinaryFields.publicId);
 
     return pRetry(
       () =>
@@ -378,10 +405,10 @@ async function pushAsset({ file, job, getSignature, signal, onBytes }: PushAsset
 
     const formData = new FormData();
     formData.append("file", chunk.blob, file.name);
-    formData.append("api_key", signature.api_key);
-    formData.append("timestamp", String(signature.timestamp));
-    formData.append("signature", signature.signature);
-    formData.append("public_id", signature.public_id);
+    formData.append("api_key", cloudinaryFields.apiKey);
+    formData.append("timestamp", String(cloudinaryFields.timestamp));
+    formData.append("signature", cloudinaryFields.signature);
+    formData.append("public_id", cloudinaryFields.publicId);
 
     lastResponse = await pRetry(
       () =>

@@ -114,6 +114,16 @@
   --ring: #404040;
 }
 
+.vault-gallery-theme {
+  --vault-bg: #000000;
+  --vault-surface: #111111;
+  --vault-elevated: #181818;
+  --vault-border: #252525;
+  --vault-accent: #7545ff;
+  --vault-text: #ffffff;
+  --vault-muted: #a1a1aa;
+}
+
 .light {
   --vault-bg: #ffffff;
   --vault-surface: #ffffff;

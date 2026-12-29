@@ -70,7 +70,7 @@ export const VaultImage = memo(function VaultImage({
   );
 });
 
-function canvasVideoThumbnail(url: string, size: number): Promise<string | null> {
+function canvasVideoThumbnail(url: string, width: number, height: number): Promise<string | null> {
   return new Promise((resolve) => {
     const video = document.createElement('video');
     video.crossOrigin = 'anonymous';
@@ -97,22 +97,16 @@ function canvasVideoThumbnail(url: string, size: number): Promise<string | null>
     video.addEventListener('seeked', () => {
       try {
         const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
+        canvas.width = width;
+        canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) return finish(null);
-        const side = Math.min(video.videoWidth || size, video.videoHeight || size);
-        ctx.drawImage(
-          video,
-          ((video.videoWidth || side) - side) / 2,
-          ((video.videoHeight || side) - side) / 2,
-          side,
-          side,
-          0,
-          0,
-          size,
-          size,
-        );
+        const sourceWidth = video.videoWidth || width;
+        const sourceHeight = video.videoHeight || height;
+        const scale = Math.max(width / sourceWidth, height / sourceHeight);
+        const drawWidth = sourceWidth * scale;
+        const drawHeight = sourceHeight * scale;
+        ctx.drawImage(video, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
         finish(canvas.toDataURL('image/jpeg', 0.72));
       } catch {
         finish(null);
@@ -128,13 +122,15 @@ const VaultVideoThumbImpl = function VaultVideoThumb({
   className,
   onClick,
   width = 480,
+  height = width,
 }: {
   media: MediaItem;
   className?: string;
   onClick?: (e: React.MouseEvent) => void;
   width?: number;
+  height?: number;
 }) {
-  const poster = media.url ? videoPosterUrl(media.url, width) : null;
+  const poster = media.url ? videoPosterUrl(media.url, width, height) : null;
   const [posterFailed, setPosterFailed] = useState(false);
   const [fallback, setFallback] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -144,7 +140,8 @@ const VaultVideoThumbImpl = function VaultVideoThumb({
   useEffect(() => {
     if ((poster && !posterFailed) || !media.url || failed) return;
     let cancelled = false;
-    void canvasVideoThumbnail(absoluteMediaUrl(media.url), 256).then((thumb) => {
+    const thumbnailHeight = Math.max(1, Math.round((256 * height) / width));
+    void canvasVideoThumbnail(absoluteMediaUrl(media.url), 256, thumbnailHeight).then((thumb) => {
       if (cancelled) return;
       if (thumb) setFallback(thumb);
       else setFailed(true);
@@ -152,7 +149,7 @@ const VaultVideoThumbImpl = function VaultVideoThumb({
     return () => {
       cancelled = true;
     };
-  }, [poster, posterFailed, media.url, failed]);
+  }, [poster, posterFailed, media.url, failed, width, height]);
 
   const source = poster && !posterFailed ? poster : fallback;
 
@@ -170,7 +167,7 @@ const VaultVideoThumbImpl = function VaultVideoThumb({
       alt={media.name}
       className={className}
       width={width}
-      height={width}
+      height={height}
       loading="lazy"
       decoding="async"
       draggable={false}

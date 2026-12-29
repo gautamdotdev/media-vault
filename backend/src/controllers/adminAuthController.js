@@ -67,6 +67,7 @@ export const loginFromVaultSession = asyncHandler(async (req, res) => {
     ip: getClientIp(req),
     userAgent: req.headers["user-agent"] || null,
   });
+  req.admin = { vaultId: vault.vaultId };
 
   await recordAdminAudit(req, {
     action: "admin_login_from_vault_session",

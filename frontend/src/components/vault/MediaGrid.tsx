@@ -200,7 +200,7 @@ export function MediaGrid({
         <p className="text-sm text-vault-muted">No media</p>
         <button
           onClick={onUpload}
-          className="min-h-11 bg-vault-accent px-4 py-3 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90"
+          className="min-h-11 rounded-full bg-vault-accent px-4 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90"
         >
           Upload
         </button>
@@ -214,7 +214,7 @@ export function MediaGrid({
         role="listbox"
         aria-label="Media items"
         aria-multiselectable
-        className="grid grid-cols-2 gap-2 px-page py-4 sm:grid-cols-3 lg:grid-cols-4"
+        className="columns-2 gap-3 px-page py-4"
         {...containerHandlers}
       >
         {items.map((item, idx) => (
@@ -234,6 +234,39 @@ export function MediaGrid({
             onPointerDragStart={startPointerDrag}
           />
         ))}
+        {dragPreview && (
+          <div
+            aria-hidden
+            className="pointer-events-none fixed z-[100] h-16 w-16"
+            style={{ left: dragPreview.x, top: dragPreview.y, transform: 'translate(-50%, -60%)' }}
+          >
+            {dragPreview.ids.slice(0, 3).map((id, index) => {
+              const item = items.find((entry) => entry.id === id);
+              if (!item) return null;
+              return (
+                <div
+                  key={id}
+                  className="absolute inset-0 overflow-hidden rounded-md border-2 border-vault-bg bg-vault-elevated shadow-xl"
+                  style={{
+                    transform: `translate(${index * 4}px, ${index * 4}px) rotate(${(index - 1) * 5}deg) scale(${1 - index * 0.06})`,
+                    zIndex: 3 - index,
+                  }}
+                >
+                  {isImageMedia(item) && item.url ? (
+                    <VaultImage media={item} className="h-full w-full object-cover" width={96} sizes="64px" />
+                  ) : isVideoMedia(item) && item.url ? (
+                    <VaultVideoThumb media={item} className="h-full w-full object-cover" width={96} />
+                  ) : null}
+                </div>
+              );
+            })}
+            {dragPreview.ids.length > 1 && (
+              <span className="absolute -right-2 -top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-vault-accent px-1 text-[10px] font-semibold text-white shadow">
+                {dragPreview.ids.length}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -290,7 +323,7 @@ export function MediaGrid({
             );
           })}
           {dragPreview.ids.length > 1 && (
-            <span className="absolute -right-2 -top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-vault-accent px-1 text-[10px] font-semibold text-vault-bg shadow">
+            <span className="absolute -right-2 -top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-vault-accent px-1 text-[10px] font-semibold text-white shadow">
               {dragPreview.ids.length}
             </span>
           )}
@@ -321,7 +354,7 @@ function SelectionBadge({ selected }: { selected: boolean }) {
       aria-hidden
       className={`pointer-events-none absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
         selected
-          ? 'border-vault-accent bg-vault-accent text-vault-bg'
+          ? 'border-vault-accent bg-vault-accent text-white'
           : 'border-white/70 bg-black/35 text-transparent'
       }`}
     >
@@ -350,6 +383,18 @@ const GridTile = memo(function GridTile({
     disabled: showShareCheckboxes || selectMode,
   });
   const selected = isSelected || isSelectedForShare;
+  const aspectRatio =
+    item.width && item.height && item.width > 0 && item.height > 0
+      ? `${item.width} / ${item.height}`
+      : '1 / 1';
+  const rawPhotoFormat = item.format || item.name.split('.').pop() || '';
+  const photoFormat = rawPhotoFormat.toLowerCase();
+  const photoBadge =
+    rawPhotoFormat === item.name
+      ? 'IMAGE'
+      : photoFormat === 'jpeg' || photoFormat === 'jpg'
+        ? 'JPG'
+        : photoFormat.toUpperCase() || 'IMAGE';
 
   return (
     <div
@@ -365,22 +410,32 @@ const GridTile = memo(function GridTile({
       }}
       onClick={onClick}
       onKeyDown={onKeyDown}
-      className={`media-surface group relative cursor-pointer select-none overflow-hidden outline-none transition-all ${
+      className={`media-surface group relative mb-3 break-inside-avoid cursor-pointer select-none overflow-hidden rounded-[14px] outline-none transition-all ${
         selected ? 'ring-2 ring-inset ring-vault-accent' : 'ring-1 ring-inset ring-transparent'
       } ${isDragging ? 'scale-90 opacity-50' : ''}`}
       style={{ touchAction: selectMode ? 'none' : 'pan-y' }}
     >
-      <div className="relative aspect-square overflow-hidden bg-vault-elevated">
+      <div className="relative overflow-hidden rounded-[14px] bg-vault-elevated" style={{ aspectRatio }}>
         {isImageMedia(item) && item.url ? (
           <VaultImage
             media={item}
             className="h-full w-full object-cover"
             priority={index < 6}
             width={480}
+            crop="limit"
           />
         ) : isVideoMedia(item) && item.url ? (
           <>
-            <VaultVideoThumb media={item} className="h-full w-full object-cover" width={480} />
+            <VaultVideoThumb
+              media={item}
+              className="h-full w-full object-cover"
+              width={480}
+              height={
+                item.width && item.height && item.width > 0
+                  ? Math.max(1, Math.round((480 * item.height) / item.width))
+                  : 480
+              }
+            />
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div className="flex h-8 w-8 items-center justify-center rounded-full bg-black/50">
                 <Play size={14} className="ml-0.5 text-white" />
@@ -401,10 +456,14 @@ const GridTile = memo(function GridTile({
         )}
 
         {item.type === 'video' && item.duration && (
-          <span className="pointer-events-none absolute bottom-2 right-2 bg-black/70 px-2 py-1 font-mono text-[10px] text-white">
+          <span className="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/70 px-2 py-1 font-mono text-[10px] text-white">
             {item.duration}
           </span>
         )}
+
+        <span className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/65 px-2 py-1 text-[9px] font-medium tracking-wide text-white">
+          {item.type === 'video' ? 'VIDEO' : photoBadge}
+        </span>
 
         <button
           onClick={(event) => {
@@ -412,7 +471,7 @@ const GridTile = memo(function GridTile({
             onToggleStar(item.id);
           }}
           aria-label={item.starred ? 'Remove star' : 'Add star'}
-          className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center text-white transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+          className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
         >
           <Star size={16} className={item.starred ? 'fill-white text-white' : 'text-white/70'} />
         </button>
@@ -420,7 +479,7 @@ const GridTile = memo(function GridTile({
         {(showShareCheckboxes || selectMode) && <SelectionBadge selected={selected} />}
 
         {isShared && !showShareCheckboxes && (
-          <span className="pointer-events-none absolute bottom-2 left-2 bg-vault-success/90 px-2 py-1 text-[9px] font-medium text-white">
+          <span           className="pointer-events-none absolute right-12 top-2 rounded-md bg-black/65 px-2 py-1 text-[9px] font-medium text-white">
             Shared
           </span>
         )}

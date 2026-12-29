@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, Share2, Upload } from 'lucide-react';
+import { ArrowLeft, Share2, SlidersHorizontal, Upload } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useToast } from './Toast';
@@ -15,6 +15,7 @@ import { VaultLogsView } from './VaultLogsView';
 import { ShareDrawer } from './ShareDrawer';
 import { VaultToolbar } from './VaultToolbar';
 import { MediaGrid } from './MediaGrid';
+import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { isImageMedia, isVideoMedia } from './mediaType';
 import { SelectionBar } from './SelectionBar';
 import { useVaultStore } from '@/stores/useVaultStore';
@@ -83,14 +84,13 @@ function VaultInteriorContent({
 
   const [filter, setFilter] = useState<FilterOption>('all');
   const [activeFolder, setActiveFolder] = useState<string>('all');
-  const [sort] = useState<SortOption>('newest');
+  const [sort, setSort] = useState<SortOption>('newest');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [uploadView, setUploadView] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   
   // Share drawer state — the open panel and the media picker are real routes so
   // a refresh, back button, or deep link always lands in the same place.
@@ -132,7 +132,6 @@ function VaultInteriorContent({
 
     if (activeFolder === 'unfiled') items = items.filter((m) => !m.folderId);
     else if (activeFolder !== 'all') items = items.filter((m) => m.folderId === activeFolder);
-    if (searchQuery) items = items.filter(m => m.name.toLowerCase().includes(searchQuery.toLowerCase()));
     switch (filter) {
       case 'images': items = items.filter(isImageMedia); break;
       case 'videos': items = items.filter(isVideoMedia); break;
@@ -147,7 +146,7 @@ function VaultInteriorContent({
       case 'size': items.sort((a, b) => parseFloat(b.size) - parseFloat(a.size)); break;
     }
     return items;
-  }, [vault.media, filter, sort, searchQuery, activeFolder]);
+  }, [vault.media, filter, sort, activeFolder]);
 
   // Sync preview index with mediaId in URL
   useEffect(() => {
@@ -161,7 +160,6 @@ function VaultInteriorContent({
         if (allIdx !== -1) {
           // Reset filters to show the item
           setFilter('all');
-          setSearchQuery('');
           setPreviewIndex(allIdx);
         }
       }
@@ -245,7 +243,7 @@ function VaultInteriorContent({
       const result = await adminApi.loginFromVaultSession(vaultId);
       setAdminSession(result);
       showToast('success', 'Admin console session opened');
-      window.location.assign('/admin');
+      navigate('/admin');
     } catch (error: unknown) {
       const code = error instanceof AdminApiError ? error.code : null;
       let message = 'Failed to open vault as admin';
@@ -260,7 +258,7 @@ function VaultInteriorContent({
       }
       showToast('error', message);
     }
-  }, [vaultId, showToast]);
+  }, [navigate, vaultId, showToast]);
 
   const closeShareDrawer = useCallback(() => {
     setShareDraftLoaded(false);
@@ -379,6 +377,7 @@ function VaultInteriorContent({
     images: vault.media.filter(m => m.type === 'image').length,
     videos: vault.media.filter(m => m.type === 'video').length,
     starred: vault.media.filter(m => m.starred).length,
+    recent: Math.min(vault.media.length, 6),
   }), [vault.media]);
 
   // Shared IDs from vault's shareConfig (source of truth for what's currently shared)
@@ -571,7 +570,7 @@ function VaultInteriorContent({
 
   return (
     <div
-      className="relative flex h-dvh-app flex-col bg-vault-bg"
+      className={`relative flex h-dvh-app flex-col bg-vault-bg ${theme === 'dark' ? 'vault-gallery-theme' : ''}`}
       onDragOver={e => {
         e.preventDefault();
         if (Array.from(e.dataTransfer.types).includes('Files')) setIsDraggingGlobal(true);
@@ -600,13 +599,6 @@ function VaultInteriorContent({
       <VaultToolbar
         vaultName={vault.name}
         onLock={onLock}
-        searchOpen={searchOpen}
-        onToggleSearch={() => setSearchOpen(!searchOpen)}
-        searchQuery={searchQuery}
-        onSearchChange={(value) => {
-          setSearchQuery(value);
-          if (selectMode) setSelected(new Set());
-        }}
         onUpload={() => setUploadView(true)}
         onRefresh={handleRefresh}
         refreshing={refreshing}
@@ -619,7 +611,7 @@ function VaultInteriorContent({
         isAdmin={Boolean(vault.isAdmin)}
         onOpenAsAdmin={() => void openVaultAsAdmin()}
         trashCount={vault.trashCount ?? 0}
-        onOpenTrash={() => navigate(trashPath)}
+        onOpenTrash={() => { navigate(trashPath); setMenuOpen(false); }}
         filter={filter}
         onFilterChange={(next) => {
           setFilter(next);
@@ -653,8 +645,8 @@ function VaultInteriorContent({
         onRemoveSelected={() => setConfirmBulkDelete(true)}
       />
 
-      {(vault.folders?.length ?? 0) > 0 && (
-        <div className="flex gap-1 overflow-x-auto border-b border-vault-border px-page py-2 no-scrollbar" role="tablist" aria-label="Folders">
+      <div className="flex min-w-0 items-center gap-2 border-b border-vault-border px-page py-2">
+        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto no-scrollbar" role="tablist" aria-label="Folders">
           <FolderChip active={activeFolder === 'all'} label="All" dropFolderId={null} onClick={() => setActiveFolder('all')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
           <FolderChip active={activeFolder === 'unfiled'} label="Unfiled" dropFolderId={null} onClick={() => setActiveFolder('unfiled')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
           {vault.folders?.map((folder) => (
@@ -668,7 +660,27 @@ function VaultInteriorContent({
             />
           ))}
         </div>
-      )}
+        <label className="sr-only" htmlFor="vault-sort">Sort media</label>
+        <select
+          id="vault-sort"
+          value={sort}
+          onChange={(event) => setSort(event.target.value as SortOption)}
+          className="h-9 max-w-[108px] flex-shrink-0 rounded-full border border-vault-border bg-vault-surface px-2 text-[10px] text-vault-text outline-none focus:border-vault-accent"
+        >
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="name">Name</option>
+          <option value="size">Largest</option>
+        </select>
+        <button
+          type="button"
+          onClick={() => setFiltersOpen(true)}
+          aria-label="Open media filters"
+          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-vault-elevated text-vault-text transition-colors hover:bg-vault-border"
+        >
+          <SlidersHorizontal size={16} />
+        </button>
+      </div>
 
       <div className={`flex-1 overflow-y-auto overscroll-contain ${shareSelectRoute ? 'pb-16' : ''}`}>
         {shareSelectRoute && (
@@ -711,6 +723,36 @@ function VaultInteriorContent({
           onDropToFolder={(folderId, ids) => { void moveItemsToFolder(ids, folderId); }}
         />
       </div>
+
+      <BottomSheet
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        title="Filter media"
+        className="vault-gallery-theme"
+        bodyClassName="space-y-4 px-4 pb-5"
+        useHistory={false}
+      >
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Media category">
+          {[...filterTabs, { key: 'recent' as const, label: 'Recent', count: counts.recent }].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              aria-pressed={filter === tab.key}
+              onClick={() => {
+                setFilter(tab.key);
+                setFiltersOpen(false);
+              }}
+              className={`min-h-10 rounded-full px-4 text-xs font-medium transition-colors ${
+                filter === tab.key
+                  ? 'bg-vault-accent text-white'
+                  : 'bg-vault-elevated text-vault-muted hover:text-vault-text'
+              }`}
+            >
+              {tab.label} {tab.count}
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
 
       <SelectionBar
         shareMode={shareSelectRoute ? 'selected' : 'full'}
@@ -796,8 +838,8 @@ function FolderChip({
         const ids = readDroppedMediaIds(event);
         if (ids.length > 0) onDropIds(ids);
       }}
-      className={`min-h-9 whitespace-nowrap px-3 text-xs font-medium transition-colors ${
-        active ? 'bg-vault-accent text-vault-bg' : 'text-vault-muted hover:text-vault-text'
+      className={`min-h-9 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors ${
+        active ? 'bg-vault-accent text-white' : 'bg-vault-elevated text-vault-muted hover:text-vault-text'
       }`}
     >
       {label}

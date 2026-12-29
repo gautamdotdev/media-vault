@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import {
-  ArrowLeft, Search, Upload, X, Grid3X3, List,
+  ArrowLeft, Upload, X, Grid3X3, List,
   CheckSquare, MoreHorizontal, RefreshCw, Share2, Settings,
-  Sun, Moon, Shield, Star, Trash2, CheckCheck, HardDrive,
+  Sun, Moon, Star, Trash2, CheckCheck, HardDrive,
 } from 'lucide-react';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -17,11 +17,6 @@ export interface FilterTab {
 interface VaultToolbarProps {
   vaultName: string;
   onLock: () => void;
-
-  searchOpen: boolean;
-  onToggleSearch: () => void;
-  searchQuery: string;
-  onSearchChange: (value: string) => void;
 
   onUpload: () => void;
   onRefresh: () => void;
@@ -58,10 +53,6 @@ interface VaultToolbarProps {
 export function VaultToolbar({
   vaultName,
   onLock,
-  searchOpen,
-  onToggleSearch,
-  searchQuery,
-  onSearchChange,
   onUpload,
   onRefresh,
   refreshing,
@@ -110,21 +101,20 @@ export function VaultToolbar({
         onClick={onToggleTheme}
       />
       <MenuRow icon={<Settings size={18} />} label="Vault settings" onClick={onOpenSettings} />
-      <div className="mt-2 border-t border-vault-border pt-2">
-        {isAdmin ? (
+      <MenuRow
+        icon={<Trash2 size={18} />}
+        label={trashCount > 0 ? `Trash (${trashCount})` : 'Trash'}
+        onClick={onOpenTrash}
+      />
+      {isAdmin && (
+        <div className="mt-2 border-t border-vault-border pt-2">
           <MenuRow
             icon={<HardDrive size={18} />}
             label="Open admin console"
             onClick={onOpenAsAdmin}
           />
-        ) : (
-          <MenuRow
-            icon={<Shield size={18} />}
-            label="Admin console"
-            onClick={() => { window.location.assign('/admin'); }}
-          />
-        )}
-      </div>
+        </div>
+      )}
     </>
   );
 
@@ -135,7 +125,7 @@ export function VaultToolbar({
           <button
             onClick={onToggleSelectMode}
             aria-label="Exit selection mode"
-            className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-vault-elevated text-vault-text transition-colors hover:bg-vault-border"
           >
             <X size={20} />
           </button>
@@ -174,7 +164,7 @@ export function VaultToolbar({
           <button
             onClick={onLock}
             aria-label="Lock vault"
-            className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-vault-elevated text-vault-text transition-colors hover:bg-vault-border"
           >
             <ArrowLeft size={20} />
           </button>
@@ -183,17 +173,9 @@ export function VaultToolbar({
           </div>
           <div className="flex items-center gap-1">
             <button
-              onClick={onToggleSearch}
-              aria-label="Search vault"
-              aria-expanded={searchOpen}
-              className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
-            >
-              <Search size={18} />
-            </button>
-            <button
               onClick={onUpload}
               aria-label="Upload media"
-              className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-vault-elevated text-vault-text transition-colors hover:bg-vault-border"
             >
               <Upload size={18} />
             </button>
@@ -202,22 +184,9 @@ export function VaultToolbar({
               disabled={refreshing}
               title="Sync media"
               aria-label="Sync media"
-              className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-vault-elevated text-vault-text transition-colors hover:bg-vault-border disabled:opacity-40"
             >
               <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
-            </button>
-            <button
-              onClick={onOpenTrash}
-              title={trashCount > 0 ? `Trash (${trashCount})` : 'Trash'}
-              aria-label={trashCount > 0 ? `Trash (${trashCount})` : 'Trash'}
-              className="relative flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
-            >
-              <Trash2 size={18} />
-              {trashCount > 0 && (
-                <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center bg-vault-danger px-1 text-[9px] font-semibold leading-none text-white">
-                  {trashCount > 99 ? '99+' : trashCount}
-                </span>
-              )}
             </button>
             <div className="relative">
               <button
@@ -225,7 +194,7 @@ export function VaultToolbar({
                 aria-label="Vault menu"
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
-                className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-vault-elevated text-vault-text transition-colors hover:bg-vault-border"
               >
                 <MoreHorizontal size={18} />
               </button>
@@ -248,34 +217,6 @@ export function VaultToolbar({
         </BottomSheet>
       )}
 
-      {searchOpen && !selectMode && (
-        <div className="px-page pb-3">
-          <div className="relative">
-            <Search
-              size={16}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-vault-muted"
-            />
-            <input
-              autoFocus
-              value={searchQuery}
-              onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Search..."
-              aria-label="Search vault media"
-              className="min-h-11 w-full border border-vault-border bg-vault-elevated py-2 pl-10 pr-10 text-sm text-vault-text placeholder:text-vault-muted/60 transition-colors focus:border-vault-muted focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => onSearchChange('')}
-                aria-label="Clear search"
-                className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-vault-muted transition-colors hover:text-vault-text"
-              >
-                <X size={16} />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {!selectMode && (
         <div className="flex items-center gap-2 px-page pb-2">
           <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto no-scrollbar" role="tablist" aria-label="Filter media">
@@ -285,10 +226,10 @@ export function VaultToolbar({
                 onClick={() => onFilterChange(tab.key)}
                 role="tab"
                 aria-selected={filter === tab.key}
-                className={`min-h-11 whitespace-nowrap px-3 text-xs font-medium transition-colors ${
+                className={`min-h-10 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors ${
                   filter === tab.key
-                    ? 'bg-vault-accent text-vault-bg'
-                    : 'text-vault-muted hover:text-vault-text'
+                    ? 'bg-vault-accent text-white'
+                    : 'bg-vault-elevated text-vault-muted hover:text-vault-text'
                 }`}
               >
                 {tab.label} {tab.count > 0 && tab.count}

@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import {
   Archive,
+  Clock,
   ChevronRight,
-  Folder,
   HardDrive,
   Loader2,
+  Mail,
   RefreshCw,
   Search,
   ShieldOff,
-  Trash2,
   UserRound,
   X,
 } from "lucide-react";
@@ -489,7 +489,7 @@ function VaultDetail({
           <AdminButton
             size="sm"
             variant="ghost"
-            onClick={() => void openVault(vault.vaultId)}
+            onClick={openVault}
             className="mt-2"
           >
             <HardDrive size={13} /> Open vault

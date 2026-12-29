@@ -79,12 +79,12 @@ export function imageSrcSet(
  * Cloudinary can render a video frame server-side, so a grid of videos costs a
  * few KB of JPEG instead of downloading and seeking each video.
  */
-export function videoPosterUrl(url: string, width: number): string | null {
+export function videoPosterUrl(url: string, width: number, height = width): string | null {
   const full = absoluteMediaUrl(url);
   if (!full || !isTransformableCloudinaryUrl(full)) return null;
   if (!/\/video\/upload\//i.test(full)) return null;
 
   const [base, suffix = ''] = full.split(/(?=[?#])/, 2);
   const withJpg = base.replace(/\.[a-z0-9]+$/i, '.jpg');
-  return withTransform(withJpg, `so_auto,c_fill,w_${width},h_${width},q_auto,f_jpg`) + suffix;
+  return withTransform(withJpg, `so_auto,c_fill,w_${width},h_${height},q_auto,f_jpg`) + suffix;
 }
