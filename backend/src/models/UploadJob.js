@@ -11,6 +11,7 @@ const uploadJobSchema = new mongoose.Schema(
     mimeType: { type: String, default: null },
     resourceType: { type: String, enum: ["image", "video", "auto"], default: "auto" },
     fingerprint: { type: String, default: null, index: true },
+    folderId: { type: String, default: null },
     storageAccountKey: { type: String, required: true, index: true },
     publicId: { type: String, required: true, index: true },
     uploadId: { type: String, required: true },
