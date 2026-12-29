@@ -200,7 +200,7 @@ export function MediaGrid({
         <p className="text-sm text-vault-muted">No media</p>
         <button
           onClick={onUpload}
-          className="min-h-11 rounded-full bg-vault-accent px-4 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90"
+          className="min-h-11 rounded-full bg-vault-accent px-4 py-3 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90"
         >
           Upload
         </button>
@@ -261,7 +261,7 @@ export function MediaGrid({
               );
             })}
             {dragPreview.ids.length > 1 && (
-              <span className="absolute -right-2 -top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-vault-accent px-1 text-[10px] font-semibold text-white shadow">
+              <span className="absolute -right-2 -top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-vault-accent px-1 text-[10px] font-semibold text-vault-bg shadow">
                 {dragPreview.ids.length}
               </span>
             )}
@@ -323,7 +323,7 @@ export function MediaGrid({
             );
           })}
           {dragPreview.ids.length > 1 && (
-            <span className="absolute -right-2 -top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-vault-accent px-1 text-[10px] font-semibold text-white shadow">
+            <span className="absolute -right-2 -top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-vault-accent px-1 text-[10px] font-semibold text-vault-bg shadow">
               {dragPreview.ids.length}
             </span>
           )}
@@ -354,7 +354,7 @@ function SelectionBadge({ selected }: { selected: boolean }) {
       aria-hidden
       className={`pointer-events-none absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
         selected
-          ? 'border-vault-accent bg-vault-accent text-white'
+          ? 'border-white/30 bg-black/55 text-white shadow-inner backdrop-blur-md'
           : 'border-white/70 bg-black/35 text-transparent'
       }`}
     >

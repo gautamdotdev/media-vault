@@ -96,6 +96,33 @@ export function VaultToolbar({
     <>
       <MenuRow icon={<Share2 size={18} />} label="Share access" onClick={onShare} />
       <MenuRow
+        icon={<Grid3X3 size={18} />}
+        label="Grid view"
+        active={viewMode === 'grid'}
+        onClick={() => {
+          onViewModeChange('grid');
+          onToggleMenu();
+        }}
+      />
+      <MenuRow
+        icon={<List size={18} />}
+        label="List view"
+        active={viewMode === 'list'}
+        onClick={() => {
+          onViewModeChange('list');
+          onToggleMenu();
+        }}
+      />
+      <MenuRow
+        icon={<CheckSquare size={18} />}
+        label={selectMode ? 'Exit selection mode' : 'Select items'}
+        active={selectMode}
+        onClick={() => {
+          onToggleSelectMode();
+          onToggleMenu();
+        }}
+      />
+      <MenuRow
         icon={theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
         label={theme === 'dark' ? 'Light mode' : 'Dark mode'}
         onClick={onToggleTheme}
@@ -217,7 +244,7 @@ export function VaultToolbar({
         </BottomSheet>
       )}
 
-      {!selectMode && (
+      {!selectMode && !isMobile && (
         <div className="flex items-center gap-2 px-page pb-2">
           <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto no-scrollbar" role="tablist" aria-label="Filter media">
             {filterTabs.map((tab) => (
@@ -226,46 +253,15 @@ export function VaultToolbar({
                 onClick={() => onFilterChange(tab.key)}
                 role="tab"
                 aria-selected={filter === tab.key}
-                className={`min-h-10 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors ${
+                className={`min-h-10 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors ${
                   filter === tab.key
-                    ? 'bg-vault-accent text-white'
-                    : 'bg-vault-elevated text-vault-muted hover:text-vault-text'
+                    ? 'border-white/20 bg-black/45 text-vault-text shadow-inner backdrop-blur-md'
+                    : 'border-transparent bg-vault-elevated text-vault-muted hover:text-vault-text'
                 }`}
               >
                 {tab.label} {tab.count > 0 && tab.count}
               </button>
             ))}
-          </div>
-          <div className="flex flex-shrink-0 items-center gap-1">
-            <button
-              onClick={() => onViewModeChange('grid')}
-              aria-label="Grid view"
-              aria-pressed={viewMode === 'grid'}
-              className={`flex h-11 w-11 items-center justify-center transition-colors ${
-                viewMode === 'grid' ? 'text-vault-text' : 'text-vault-muted hover:text-vault-text'
-              }`}
-            >
-              <Grid3X3 size={16} />
-            </button>
-            <button
-              onClick={() => onViewModeChange('list')}
-              aria-label="List view"
-              aria-pressed={viewMode === 'list'}
-              className={`flex h-11 w-11 items-center justify-center transition-colors ${
-                viewMode === 'list' ? 'text-vault-text' : 'text-vault-muted hover:text-vault-text'
-              }`}
-            >
-              <List size={16} />
-            </button>
-            <button
-              onClick={onToggleSelectMode}
-              aria-label="Select items"
-              aria-pressed={selectMode}
-              className="flex h-11 w-11 items-center justify-center text-vault-muted transition-colors hover:text-vault-text"
-              title="Select items"
-            >
-              <CheckSquare size={16} />
-            </button>
           </div>
         </div>
       )}
@@ -277,16 +273,22 @@ function MenuRow({
   icon,
   label,
   onClick,
+  active = false,
 }: {
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
+  active?: boolean;
 }) {
   return (
     <button
       onClick={onClick}
       role="menuitem"
-      className="flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm text-vault-text transition-colors hover:bg-vault-elevated"
+      className={`flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm text-vault-text transition-colors ${
+        active
+          ? 'rounded-full border border-white/20 bg-black/45 shadow-inner backdrop-blur-md'
+          : 'hover:bg-vault-elevated'
+      }`}
     >
       <span className="text-vault-muted">{icon}</span>
       {label}

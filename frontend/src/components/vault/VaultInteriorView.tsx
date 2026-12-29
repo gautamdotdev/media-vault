@@ -20,6 +20,7 @@ import { isImageMedia, isVideoMedia } from './mediaType';
 import { SelectionBar } from './SelectionBar';
 import { useVaultStore } from '@/stores/useVaultStore';
 import { useVaultActions } from '@/hooks/useVaultActions';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { uploadV2Enabled } from '@/lib/upload/uploadConfig';
 import type { Vault, FilterOption, SortOption, ViewMode, ShareAction } from './types';
 import { adminApi, AdminApiError } from '../../admin/adminApi';
@@ -46,6 +47,7 @@ function VaultInteriorContent({
 }) {
   const theme = useVaultStore((state) => state.theme);
   const setTheme = useVaultStore((state) => state.setTheme);
+  const isMobile = useIsMobile();
   const {
     lock: onLock,
     revokeAccess: onRevokeAccess,
@@ -622,15 +624,9 @@ function VaultInteriorContent({
         onViewModeChange={setViewMode}
         selectMode={selectMode}
         onToggleSelectMode={() => {
-        setSelectMode(!selectMode);
-        if (!selectMode) {
-          // When entering selection mode, select all filtered media
-          setSelected(new Set(filteredMedia.map((item) => item.id)));
-        } else {
-          // When exiting, clear selection
           setSelected(new Set());
-        }
-      }}
+          setSelectMode((current) => !current);
+        }}
         selectedCount={selected.size}
         totalCount={filteredMedia.length}
         onSelectAll={selectAll}
@@ -672,14 +668,16 @@ function VaultInteriorContent({
           <option value="name">Name</option>
           <option value="size">Largest</option>
         </select>
-        <button
-          type="button"
-          onClick={() => setFiltersOpen(true)}
-          aria-label="Open media filters"
-          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-vault-elevated text-vault-text transition-colors hover:bg-vault-border"
-        >
-          <SlidersHorizontal size={16} />
-        </button>
+        {isMobile && (
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(true)}
+            aria-label="Open media filters"
+            className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-vault-elevated text-vault-text transition-colors hover:bg-vault-border"
+          >
+            <SlidersHorizontal size={16} />
+          </button>
+        )}
       </div>
 
       <div className={`flex-1 overflow-y-auto overscroll-contain ${shareSelectRoute ? 'pb-16' : ''}`}>
@@ -724,35 +722,37 @@ function VaultInteriorContent({
         />
       </div>
 
-      <BottomSheet
-        open={filtersOpen}
-        onOpenChange={setFiltersOpen}
-        title="Filter media"
-        className="vault-gallery-theme"
-        bodyClassName="space-y-4 px-4 pb-5"
-        useHistory={false}
-      >
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Media category">
-          {[...filterTabs, { key: 'recent' as const, label: 'Recent', count: counts.recent }].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              aria-pressed={filter === tab.key}
-              onClick={() => {
-                setFilter(tab.key);
-                setFiltersOpen(false);
-              }}
-              className={`min-h-10 rounded-full px-4 text-xs font-medium transition-colors ${
-                filter === tab.key
-                  ? 'bg-vault-accent text-white'
-                  : 'bg-vault-elevated text-vault-muted hover:text-vault-text'
-              }`}
-            >
-              {tab.label} {tab.count}
-            </button>
-          ))}
-        </div>
-      </BottomSheet>
+      {isMobile && (
+        <BottomSheet
+          open={filtersOpen}
+          onOpenChange={setFiltersOpen}
+          title="Filter media"
+          className="vault-gallery-theme"
+          bodyClassName="space-y-4 px-4 pb-5"
+          useHistory={false}
+        >
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Media category">
+            {[...filterTabs, { key: 'recent' as const, label: 'Recent', count: counts.recent }].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                aria-pressed={filter === tab.key}
+                onClick={() => {
+                  setFilter(tab.key);
+                  setFiltersOpen(false);
+                }}
+                className={`min-h-10 rounded-full border px-4 text-xs font-medium transition-colors ${
+                  filter === tab.key
+                    ? 'border-white/20 bg-black/45 text-vault-text shadow-inner backdrop-blur-md'
+                    : 'border-transparent bg-vault-elevated text-vault-muted hover:text-vault-text'
+                }`}
+              >
+                {tab.label} {tab.count}
+              </button>
+            ))}
+          </div>
+        </BottomSheet>
+      )}
 
       <SelectionBar
         shareMode={shareSelectRoute ? 'selected' : 'full'}
@@ -839,7 +839,9 @@ function FolderChip({
         if (ids.length > 0) onDropIds(ids);
       }}
       className={`min-h-9 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors ${
-        active ? 'bg-vault-accent text-white' : 'bg-vault-elevated text-vault-muted hover:text-vault-text'
+        active
+          ? 'border border-white/20 bg-black/45 text-vault-text shadow-inner backdrop-blur-md'
+          : 'border border-transparent bg-vault-elevated text-vault-muted hover:text-vault-text'
       }`}
     >
       {label}
