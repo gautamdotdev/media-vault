@@ -419,8 +419,18 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
                   )}
                 </div>
 
-                <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center">
-                  {isBusyStatus(item.status) && (
+                <div className="relative flex h-7 w-7 flex-shrink-0 items-center justify-center">
+                  {item.status === "saving" && (
+                    <div
+                      className="h-5 w-5 animate-spin rounded-full border-2 border-vault-accent border-t-transparent"
+                      style={{
+                        opacity: item.status === "saving" ? 1 : 0,
+                        transition: "opacity 0.2s ease",
+                      }}
+                      aria-label="Saving on server"
+                    />
+                  )}
+                  {isBusyStatus(item.status) && item.status !== "saving" && (
                     <Loader2 size={14} className="animate-spin text-vault-accent" />
                   )}
                   {item.status === "processing" && (
