@@ -10,6 +10,22 @@ export interface MediaItem {
   url: string | null;
   duration?: string;
   cloudinaryPublicId?: string | null;
+  folderId?: string | null;
+  sizeBytes?: number | null;
+  format?: string | null;
+  resourceType?: string | null;
+  width?: number | null;
+  height?: number | null;
+  trashedAt?: string | null;
+  trashExpiresAt?: string | null;
+  trashPreviousFolderId?: string | null;
+}
+
+export interface VaultFolder {
+  folderId: string;
+  name: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface VaultSecurity {
@@ -22,6 +38,10 @@ export interface Vault {
   name: string;
   description?: string;
   media: MediaItem[];
+  folders?: VaultFolder[];
+  trashCount?: number;
+  recoveryEmail?: string | null;
+  scheduledDestroyAt?: string | null;
   themeColor: string;
   shareCode?: string;
   shareEnabled?: boolean;
@@ -30,6 +50,7 @@ export interface Vault {
     sharedIds: string[];
   };
   status?: 'active' | 'pending';
+  isAdmin?: boolean;
   pendingExpiresAt?: string | null;
   security?: VaultSecurity;
 }
