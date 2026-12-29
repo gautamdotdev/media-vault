@@ -5,6 +5,7 @@ import type {
   ArchivedMediaItem,
   UploadJob,
 } from "@/lib/api";
+import type { Vault } from "@/components/vault/types";
 import { apiUrl } from "@/lib/api";
 import { getDeviceHeaders } from "@/lib/deviceInfo";
 import {
@@ -48,12 +49,20 @@ export interface AdminMeResult {
   features: { uploadJobs: boolean; archive: boolean; admin: boolean };
 }
 
+export type StorageProvider = "cloudinary" | "r2";
+
 export interface AdminStorageAccount {
   key: string;
   label: string;
   source: "env" | "db";
+  provider: StorageProvider;
   cloudName: string;
+  bucket: string | null;
+  region: string | null;
+  endpoint: string | null;
+  publicBaseUrl: string | null;
   apiKeyLast4: string | null;
+  accessKeyLast4: string | null;
   status: "active" | "readonly" | "draining" | "disabled";
   priority: number;
   weight: number;
@@ -64,6 +73,8 @@ export interface AdminStorageAccount {
   archivedBytes: number;
   archivedCount: number;
   supersededCount: number;
+  replicaBytes: number;
+  replicaCount: number;
   usedBytes: number;
   usagePct: number | null;
   usage: {
@@ -84,6 +95,9 @@ export interface AdminStorageSettings {
   fillThresholdPct: number;
   defaultAcceptingUploads: boolean;
   roundRobinCursor?: number;
+  replicationEnabled: boolean;
+  replicationCopies: number;
+  replicationTargetKeys: string[];
 }
 
 export interface AdminStorageOverview {
@@ -112,6 +126,7 @@ export interface AdminVault {
   createdAt: string;
   updatedAt: string;
   status: string;
+  isAdmin: boolean;
   destroyedAt: string | null;
   destroyedReason: string | null;
   shareEnabled: boolean;
@@ -119,11 +134,39 @@ export interface AdminVault {
   storageAccountKey: string | null;
   storagePin: string | null;
   mediaCount: number;
+  activeMediaCount: number;
+  trashCount: number;
   mediaBytes: number;
   mediaSize: string;
   archivedCount: number;
   archivedBytes: number;
+  deletedCount: number;
+  deletedBytes: number;
+  recoveryEmail: string | null;
+  scheduledDestroyAt: string | null;
   biometricRequired: boolean;
+}
+
+export interface AdminVaultOpenResult {
+  vault: Vault;
+  token: string;
+  expiresAt: string;
+}
+
+export interface AdminBackup {
+  backupId: string;
+  type: string;
+  status: string;
+  note: string;
+  createdBy: string | null;
+  scope: string;
+  vaultCount: number;
+  mediaCount: number;
+  sizeBytes: number;
+  error: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AdminVaultDetail {
@@ -197,6 +240,22 @@ export interface AdminOverview {
     pendingMoves: number;
     pendingRequests: number;
   };
+  deletedMedia: {
+    count: number;
+    bytes: number;
+    keptFiles: number;
+  };
+  vaults: {
+    total: number;
+    active: number;
+    destroyed: number;
+    scheduledDestruction: number;
+    trashItems: number;
+  };
+  backups: {
+    count: number;
+    latest: Pick<AdminBackup, "backupId" | "status" | "completedAt" | "createdAt"> | null;
+  };
   jobs: Record<string, number>;
   recentAudit: AdminAuditLog[];
   limits: {
@@ -218,10 +277,19 @@ export interface AdminHealth {
 }
 
 export interface AdminAccountCreateInput {
+  provider?: StorageProvider;
   label: string;
-  cloudName: string;
-  apiKey: string;
-  apiSecret: string;
+  // Cloudinary
+  cloudName?: string;
+  apiKey?: string;
+  apiSecret?: string;
+  // Cloudflare R2 / S3-compatible
+  bucket?: string;
+  region?: string;
+  endpoint?: string;
+  publicBaseUrl?: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
   priority?: number;
   weight?: number;
   capacityBytes?: number | null;
@@ -235,6 +303,17 @@ export interface AdminAccountUpdateInput {
   weight?: number;
   capacityBytes?: number | null;
   maxFileBytes?: number | null;
+  bucket?: string;
+  region?: string;
+  endpoint?: string;
+  publicBaseUrl?: string | null;
+}
+
+export interface AdminStorageCredentialsInput {
+  apiKey?: string;
+  apiSecret?: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
 }
 
 export interface AdminVaultQuery {
@@ -249,8 +328,9 @@ export interface AdminArchiveQuery {
   page?: number;
   limit?: number;
   search?: string;
-  status?: "archived" | "restored" | "all";
-  moveState?: "pending" | "moved" | "failed" | "all";
+  status?: "archived" | "deleted" | "restored" | "all";
+  moveState?: "pending" | "moved" | "failed" | "kept" | "all";
+  deletedVia?: string;
   sort?: "newest" | "oldest" | "largest";
 }
 
@@ -596,6 +676,12 @@ export const adminApi = {
   async getVault(vaultId: string): Promise<AdminVaultDetail> {
     return adminRequest<{ success: boolean } & AdminVaultDetail>(
       `/api/admin/vaults/${encodeURIComponent(vaultId)}`,
+    );
+  },
+
+  async openVault(vaultId: string): Promise<AdminVaultOpenResult> {
+    return adminRequest<{ success: boolean } & AdminVaultOpenResult>(
+      `/api/admin/vaults/${encodeURIComponent(vaultId)}/open`,
     );
   },
 
