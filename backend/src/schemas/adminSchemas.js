@@ -101,6 +101,20 @@ export const adminStorageSettingsSchema = z.object({
     .max(500)
     .nullable()
     .optional(),
+  rateLimits: z
+    .object({
+      general: z.coerce.number().int().min(1).max(100000).optional(),
+      access: z.coerce.number().int().min(1).max(100000).optional(),
+      sensitive: z.coerce.number().int().min(1).max(100000).optional(),
+      vault: z.coerce.number().int().min(1).max(100000).optional(),
+      uploadJob: z.coerce.number().int().min(1).max(100000).optional(),
+      admin: z.coerce.number().int().min(1).max(100000).optional(),
+    })
+    .optional(),
+  rateLimitExemptVaultIds: z
+    .array(z.string().trim().min(4).max(64).regex(/^[A-Za-z0-9_-]+$/))
+    .max(1000)
+    .optional(),
   replicationEnabled: z.boolean().optional(),
   replicationCopies: z.coerce.number().int().min(1).max(5).optional(),
   replicationTargetKeys: z.array(z.string().regex(accountKeyPattern)).max(50).optional(),

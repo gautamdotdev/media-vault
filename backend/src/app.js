@@ -18,7 +18,7 @@ import { adminRoutes } from "./routes/adminRoutes.js";
 import { internalRoutes } from "./routes/internalRoutes.js";
 import { dbMiddleware } from "./middleware/dbMiddleware.js";
 import { errorMiddleware } from "./middleware/errorMiddleware.js";
-import { generalLimiter } from "./middleware/rateLimiters.js";
+import { attachRateLimitSettings, generalLimiter } from "./middleware/rateLimiters.js";
 import { getStorageSettingsDoc } from "./services/storageRouter.js";
 import { getConfigProblems, isConfigValid } from "./config/config.js";
 import mongoose from "mongoose";
@@ -138,8 +138,9 @@ app.get(["/health", "/api/health"], (_req, res) => {
 });
 
 // API Routes - mount in order: literal routes before wildcard :vaultId
-app.use("/api", generalLimiter);
 app.use("/api", dbMiddleware);
+app.use("/api", attachRateLimitSettings);
+app.use("/api", generalLimiter);
 app.get("/api/runtime-config", async (_req, res, next) => {
   try {
     const settings = await getStorageSettingsDoc();

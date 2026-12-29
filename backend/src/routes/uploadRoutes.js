@@ -17,30 +17,32 @@ import {
 
 const router = express.Router();
 
-router.use(sensitiveLimiter);
-
 router.post(
   "/sign",
-  validate({ body: uploadSignatureSchema }),
   requireSession,
+  sensitiveLimiter,
+  validate({ body: uploadSignatureSchema }),
   getUploadSignature,
 );
 router.post(
   "/sign-chunk",
-  validate({ body: chunkSignatureSchema }),
   requireSession,
+  sensitiveLimiter,
+  validate({ body: chunkSignatureSchema }),
   getChunkedUploadSignature,
 );
 router.post(
   "/complete-chunked",
-  validate({ body: completeChunkedSchema }),
   requireSession,
+  sensitiveLimiter,
+  validate({ body: completeChunkedSchema }),
   completeChunkedUpload,
 );
 router.post(
   "/delete",
-  validate({ body: deleteUploadSchema }),
   requireSession,
+  sensitiveLimiter,
+  validate({ body: deleteUploadSchema }),
   deleteUpload,
 );
 

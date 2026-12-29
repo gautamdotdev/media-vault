@@ -24,42 +24,44 @@ import {
 
 const router = express.Router();
 
-router.use(sensitiveLimiter);
-
 // Registration (requires a full session, e.g. right after vault creation)
-router.post("/register/options", requireSession, beginRegistration);
+router.post("/register/options", requireSession, sensitiveLimiter, beginRegistration);
 router.post(
   "/register/verify",
-  validate({ body: webauthnVerifySchema }),
   requireSession,
+  sensitiveLimiter,
+  validate({ body: webauthnVerifySchema }),
   finishRegistration,
 );
 
 // Authentication (requires the short-lived token issued after password check)
-router.post("/authenticate/options", requirePendingBiometric, beginAuthentication);
+router.post("/authenticate/options", requirePendingBiometric, sensitiveLimiter, beginAuthentication);
 router.post(
   "/authenticate/verify",
-  validate({ body: webauthnVerifySchema }),
   requirePendingBiometric,
+  sensitiveLimiter,
+  validate({ body: webauthnVerifySchema }),
   finishAuthentication,
 );
 
 // One-time recovery code, also gated behind the password step
 router.post(
   "/recover",
-  validate({ body: recoveryCodeSchema }),
   requirePendingBiometric,
+  sensitiveLimiter,
+  validate({ body: recoveryCodeSchema }),
   recoverWithCode,
 );
 
 // Device + recovery management
-router.get("/status", requireSession, getBiometricStatus);
-router.post("/recovery-codes", requireSession, regenerateRecoveryCodes);
-router.delete("/", requireSession, disableBiometric);
+router.get("/status", requireSession, sensitiveLimiter, getBiometricStatus);
+router.post("/recovery-codes", requireSession, sensitiveLimiter, regenerateRecoveryCodes);
+router.delete("/", requireSession, sensitiveLimiter, disableBiometric);
 router.delete(
   "/credentials/:credentialId",
-  validate({ params: credentialParams }),
   requireSession,
+  sensitiveLimiter,
+  validate({ params: credentialParams }),
   deleteCredential,
 );
 

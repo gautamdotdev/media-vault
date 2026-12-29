@@ -4,7 +4,7 @@ import { API_BASE, configureApiEndpoints } from "@/lib/api";
 import { getAdminSnapshot, subscribeAdminSession } from "../adminSession";
 import { getAdminCacheStats } from "../adminCache";
 import { formatDuration, formatRelative } from "../format";
-import { adminApi } from "../adminApi";
+import { adminApi, type AdminStorageSettings } from "../adminApi";
 import {
   clearAdminConsoleCache,
   clearAppCache,
@@ -94,7 +94,7 @@ export function SettingsPanel() {
       <div>
         <h1 className="text-sm font-semibold text-vault-text">Settings</h1>
         <p className="mt-0.5 text-[11px] leading-relaxed text-vault-muted">
-          Session details and local device maintenance for this console.
+          API routing, rate limits, session details, and local device maintenance.
         </p>
       </div>
 
@@ -138,6 +138,7 @@ export function SettingsPanel() {
       </AdminCard>
 
       <ApiServerSettings />
+      <RateLimitSettings />
 
       <AdminCard
         title="Cache & local data"
@@ -295,6 +296,127 @@ function ApiServerSettings() {
             {loading ? "Loading server URLs" : busy ? "Saving server URLs" : "Save server URLs"}
           </AdminButton>
         </div>
+      </form>
+    </AdminCard>
+  );
+}
+
+type RateLimitValues = AdminStorageSettings["rateLimits"];
+
+function RateLimitSettings() {
+  const { runDestructive, notify } = useAdminConsole();
+  const [values, setValues] = useState<RateLimitValues>({
+    general: 300,
+    access: 10,
+    sensitive: 30,
+    vault: 120,
+    uploadJob: 60,
+    admin: 20,
+  });
+  const [exemptIds, setExemptIds] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void adminApi
+      .getStorageSettings()
+      .then((settings) => {
+        if (!active) return;
+        setValues({
+          general: settings.rateLimits?.general ?? 300,
+          access: settings.rateLimits?.access ?? 10,
+          sensitive: settings.rateLimits?.sensitive ?? 30,
+          vault: settings.rateLimits?.vault ?? 120,
+          uploadJob: settings.rateLimits?.uploadJob ?? 60,
+          admin: settings.rateLimits?.admin ?? 20,
+        });
+        setExemptIds((settings.rateLimitExemptVaultIds || []).join("\n"));
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : "Could not load rate limit settings");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const save = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const rateLimitExemptVaultIds = [...new Set(
+      exemptIds.split(/[\s,]+/).map((value) => value.trim()).filter(Boolean),
+    )];
+    setBusy(true);
+    setError(null);
+    try {
+      await runDestructive(() =>
+        adminApi.updateStorageSettings({ rateLimits: values, rateLimitExemptVaultIds }),
+      );
+      notify("Rate limit settings saved", "success");
+    } catch (saveError) {
+      const message =
+        saveError instanceof Error ? saveError.message : "Could not save rate limit settings";
+      setError(message);
+      notify(message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fields: Array<{ key: keyof RateLimitValues; label: string; window: string }> = [
+    { key: "general", label: "General API requests (per IP)", window: "15 minutes" },
+    { key: "access", label: "Vault unlock and recovery (per IP)", window: "15 minutes" },
+    { key: "sensitive", label: "Sensitive vault actions", window: "15 minutes" },
+    { key: "vault", label: "Authenticated vault requests", window: "1 minute" },
+    { key: "uploadJob", label: "Upload job requests", window: "1 minute" },
+    { key: "admin", label: "Admin authentication attempts (per IP)", window: "15 minutes" },
+  ];
+
+  return (
+    <AdminCard
+      title="Rate limiting"
+      description="Defaults match the current limits. Changes apply dynamically (within a few seconds) without restarting the server."
+    >
+      {error && <AdminError>{error}</AdminError>}
+      <form onSubmit={(event) => void save(event)} className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {fields.map((field) => (
+            <AdminField key={field.key} label={field.label} hint={`Requests per ${field.window}`}>
+              <AdminInput
+                type="number"
+                min={1}
+                max={100000}
+                required
+                value={values[field.key]}
+                onChange={(event) =>
+                  setValues({ ...values, [field.key]: Number(event.target.value) })
+                }
+              />
+            </AdminField>
+          ))}
+        </div>
+        <AdminField
+          label="Vault IDs exempt from vault-scoped limits"
+          hint="One vault ID per line or comma-separated. Exemptions apply only after a valid vault session; shared IP limits and unlock/recovery limits still apply."
+        >
+          <textarea
+            value={exemptIds}
+            onChange={(event) => setExemptIds(event.target.value)}
+            rows={4}
+            placeholder={"VAULT-ABCD-1234\nVAULT-WXYZ-5678"}
+            className="min-h-24 w-full border border-vault-border bg-vault-bg px-3 py-2 font-mono text-xs text-vault-text outline-none focus:border-vault-muted"
+          />
+        </AdminField>
+        <AdminButton type="submit" size="sm" disabled={loading || busy}>
+          {loading || busy ? <Loader2 size={13} className="animate-spin" /> : <Settings2 size={13} />}
+          {loading ? "Loading rate limits" : busy ? "Saving rate limits" : "Save rate limits"}
+        </AdminButton>
       </form>
     </AdminCard>
   );

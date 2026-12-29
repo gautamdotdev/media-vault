@@ -143,6 +143,8 @@ export async function createBackup({ note = "", createdBy = null } = {}) {
         primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
         primaryServerUrl: settings.primaryServerUrl || null,
         secondaryServerUrl: settings.secondaryServerUrl || null,
+        rateLimits: settings.rateLimits,
+        rateLimitExemptVaultIds: settings.rateLimitExemptVaultIds || [],
         replicationEnabled: Boolean(settings.replicationEnabled),
         replicationCopies: settings.replicationCopies || 2,
         replicationTargetKeys: settings.replicationTargetKeys || [],

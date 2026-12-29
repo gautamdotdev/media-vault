@@ -126,6 +126,9 @@ After deployment, the Admin Settings panel can set primary and secondary API ser
 URLs; requests fall back to the build-time `VITE_API_BASE_URL` when those servers
 cannot be reached. Each configured backend must allow the frontend origin in its
 `FRONTEND_URL` / `FRONTEND_URLS` CORS settings.
+Admin Settings also controls API request limits and vault IDs exempt from
+vault-scoped limits. Shared IP, unlock/recovery, and admin authentication limits
+continue to apply to protect unauthenticated endpoints.
 
 > Deploy the backend and frontend together. Upload signatures no longer include a
 > separate `folder` parameter (the vault folder is part of `public_id`); an old cached

@@ -35,6 +35,7 @@ import {
   getStorageSettingsDoc,
   invalidateReservedCache,
 } from "../services/storageRouter.js";
+import { invalidateRateLimitSettingsCache } from "../middleware/rateLimiters.js";
 import {
   runNextMigrationBatch,
   startMigration,
@@ -257,6 +258,8 @@ export const getStorageAccounts = asyncHandler(async (_req, res) => {
       primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
       primaryServerUrl: settings.primaryServerUrl || null,
       secondaryServerUrl: settings.secondaryServerUrl || null,
+      rateLimits: settings.rateLimits,
+      rateLimitExemptVaultIds: settings.rateLimitExemptVaultIds || [],
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,
       replicationTargetKeys: settings.replicationTargetKeys || [],
@@ -324,6 +327,8 @@ export const getStorageSettings = asyncHandler(async (_req, res) => {
       primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
       primaryServerUrl: settings.primaryServerUrl || null,
       secondaryServerUrl: settings.secondaryServerUrl || null,
+      rateLimits: settings.rateLimits,
+      rateLimitExemptVaultIds: settings.rateLimitExemptVaultIds || [],
       roundRobinCursor: settings.roundRobinCursor,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,
@@ -353,6 +358,14 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
   for (const field of ["primaryServerUrl", "secondaryServerUrl"]) {
     if (req.body[field] !== undefined) settings[field] = req.body[field] || null;
   }
+  if (req.body.rateLimits) {
+    for (const [key, value] of Object.entries(req.body.rateLimits)) {
+      settings.set(`rateLimits.${key}`, value);
+    }
+  }
+  if (req.body.rateLimitExemptVaultIds !== undefined) {
+    settings.rateLimitExemptVaultIds = [...new Set(req.body.rateLimitExemptVaultIds)];
+  }
   if (req.body.replicationEnabled !== undefined) {
     settings.replicationEnabled = Boolean(req.body.replicationEnabled);
   }
@@ -366,6 +379,7 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
   }
   await settings.save();
   invalidateReservedCache();
+  invalidateRateLimitSettingsCache();
   await recordAdminAudit(req, {
     action: "storage_settings_updated",
     details: { fields: Object.keys(req.body) },
@@ -379,6 +393,8 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
       primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
       primaryServerUrl: settings.primaryServerUrl || null,
       secondaryServerUrl: settings.secondaryServerUrl || null,
+      rateLimits: settings.rateLimits,
+      rateLimitExemptVaultIds: settings.rateLimitExemptVaultIds || [],
       roundRobinCursor: settings.roundRobinCursor,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,

@@ -1,4 +1,5 @@
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { skipExemptVault } from "./rateLimiters.js";
 
 const jsonMessage = (message) => ({ success: false, message });
 
@@ -8,7 +9,8 @@ const jsonMessage = (message) => ({ success: false, message });
  */
 export const vaultLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: 120,
+  limit: (req) => req.rateLimitSettings?.limits?.vault ?? 120,
+  skip: skipExemptVault,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   keyGenerator: (req) => req.vaultId || ipKeyGenerator(req.ip),
@@ -17,7 +19,8 @@ export const vaultLimiter = rateLimit({
 
 export const uploadJobLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: 60,
+  limit: (req) => req.rateLimitSettings?.limits?.uploadJob ?? 60,
+  skip: skipExemptVault,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   keyGenerator: (req) => req.vaultId || ipKeyGenerator(req.ip),
@@ -26,7 +29,7 @@ export const uploadJobLimiter = rateLimit({
 
 export const adminLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 20,
+  limit: (req) => req.rateLimitSettings?.limits?.admin ?? 20,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: jsonMessage("Too many admin authentication attempts. Try again later."),

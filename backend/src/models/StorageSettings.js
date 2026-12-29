@@ -13,6 +13,15 @@ const storageSettingsSchema = new mongoose.Schema(
     primaryStorageAccountKey: { type: String, default: null },
     primaryServerUrl: { type: String, default: null },
     secondaryServerUrl: { type: String, default: null },
+    rateLimits: {
+      general: { type: Number, default: 300, min: 1, max: 100000 },
+      access: { type: Number, default: 10, min: 1, max: 100000 },
+      sensitive: { type: Number, default: 30, min: 1, max: 100000 },
+      vault: { type: Number, default: 120, min: 1, max: 100000 },
+      uploadJob: { type: Number, default: 60, min: 1, max: 100000 },
+      admin: { type: Number, default: 20, min: 1, max: 100000 },
+    },
+    rateLimitExemptVaultIds: { type: [String], default: [] },
     roundRobinCursor: { type: Number, default: 0 },
     // Replication: store multiple copies of every uploaded asset across
     // configured storage accounts/providers. `replicationCopies` is the total

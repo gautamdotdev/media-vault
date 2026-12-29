@@ -98,6 +98,15 @@ export interface AdminStorageSettings {
   primaryStorageAccountKey: string | null;
   primaryServerUrl: string | null;
   secondaryServerUrl: string | null;
+  rateLimits: {
+    general: number;
+    access: number;
+    sensitive: number;
+    vault: number;
+    uploadJob: number;
+    admin: number;
+  };
+  rateLimitExemptVaultIds: string[];
   roundRobinCursor?: number;
   replicationEnabled: boolean;
   replicationCopies: number;
@@ -656,6 +665,8 @@ export const adminApi = {
         | "primaryStorageAccountKey"
         | "primaryServerUrl"
         | "secondaryServerUrl"
+        | "rateLimits"
+        | "rateLimitExemptVaultIds"
       >
     >,
   ): Promise<AdminStorageSettings> {
