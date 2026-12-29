@@ -28,6 +28,8 @@ interface MediaGridProps {
   onPreview: (index: number) => void;
   onToggleStar: (id: string) => void;
   onUpload: () => void;
+  /** Called when media is dropped onto a folder. Drop targets may live outside the grid. */
+  onDropToFolder?: (folderId: string | null, mediaIds: string[]) => void;
 }
 
 export function MediaGrid({
@@ -54,6 +56,16 @@ export function MediaGrid({
   const shareModeSelected = showShareCheckboxes && shareMode === 'selected';
   const anchorRef = useRef<number | null>(null);
   const dragRef = useRef<{ active: boolean; lastId: string | null }>({ active: false, lastId: null });
+
+  const dragMedia = useCallback(
+    (event: React.DragEvent, id: string) => {
+      const ids = selectMode && selected.has(id) ? Array.from(selected) : [id];
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-vault-media', JSON.stringify(ids));
+      event.dataTransfer.setData('text/plain', ids.join(','));
+    },
+    [selectMode, selected],
+  );
 
   const startSelection = useCallback(
     (id: string, index: number) => {
@@ -168,6 +180,7 @@ export function MediaGrid({
             onActivate={activate}
             onLongPress={() => startSelection(item.id, idx)}
             onToggleStar={onToggleStar}
+            onDragMedia={dragMedia}
           />
         ))}
       </div>
@@ -195,6 +208,7 @@ export function MediaGrid({
           onActivate={activate}
           onLongPress={() => startSelection(item.id, idx)}
           onToggleStar={onToggleStar}
+          onDragMedia={dragMedia}
         />
       ))}
     </div>
@@ -212,6 +226,7 @@ interface TileProps {
   onActivate: (item: MediaItem, index: number, event?: React.MouseEvent | React.KeyboardEvent) => void;
   onLongPress: () => void;
   onToggleStar: (id: string) => void;
+  onDragMedia: (event: React.DragEvent, id: string) => void;
 }
 
 function SelectionBadge({ selected }: { selected: boolean }) {
@@ -240,6 +255,7 @@ const GridTile = memo(function GridTile({
   onActivate,
   onLongPress,
   onToggleStar,
+  onDragMedia,
 }: TileProps) {
   const { longPressHandlers, onClick, onKeyDown } = useLongPress({
     onLongPress,
@@ -255,6 +271,8 @@ const GridTile = memo(function GridTile({
       aria-label={item.name}
       tabIndex={0}
       data-media-id={item.id}
+      draggable={selectMode}
+      onDragStart={(event) => onDragMedia(event, item.id)}
       onClick={onClick}
       onKeyDown={onKeyDown}
       className={`media-surface group relative cursor-pointer select-none overflow-hidden outline-none transition-shadow ${
@@ -327,10 +345,12 @@ const ListTile = memo(function ListTile({
   isShared,
   isSelectedForShare,
   isSelected,
+  selectMode,
   showShareCheckboxes,
   onActivate,
   onLongPress,
   onToggleStar,
+  onDragMedia,
 }: TileProps) {
   const { longPressHandlers, onClick, onKeyDown } = useLongPress({
     onLongPress,
@@ -346,6 +366,8 @@ const ListTile = memo(function ListTile({
       aria-label={item.name}
       tabIndex={0}
       data-media-id={item.id}
+      draggable={selectMode}
+      onDragStart={(event) => onDragMedia(event, item.id)}
       onClick={onClick}
       onKeyDown={onKeyDown}
       className={`media-surface flex min-h-14 cursor-pointer select-none items-center gap-3 border-b border-vault-border/40 px-2 py-2 transition-colors outline-none hover:bg-vault-elevated ${
