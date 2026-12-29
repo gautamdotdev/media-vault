@@ -76,6 +76,24 @@ export const env = {
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY,
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET,
   frontendUrl: process.env.FRONTEND_URL || "http://localhost:5173",
+  // SMTPLite (email recovery). Single outgoing email channel over HTTP.
+  smtpliteApiKey: process.env.SMTPLITE_API_KEY || process.env.NC_SMTPLITE_API_KEY || null,
+  smtpliteBaseUrl: (
+    process.env.SMTPLITE_BASE_URL ||
+    process.env.NC_SMTPLITE_BASE_URL ||
+    "https://smtplite-api.tail69e379.ts.net"
+  ).replace(/\/+$/, ""),
+  smtpliteFrom:
+    process.env.SMTPLITE_FROM ||
+    process.env.NC_SMTPLITE_FROM ||
+    "alphaxmg@gmail.com",
+  publicUrl:
+    process.env.PUBLIC_URL ||
+    process.env.NC_PUBLIC_URL ||
+    process.env.FRONTEND_URL ||
+    "http://localhost:5173",
+  recoveryCodeTtlMinutes: Math.max(5, numberFromEnv("RECOVERY_CODE_TTL_MINUTES", 30)),
+  trashRetentionDays: Math.max(1, numberFromEnv("TRASH_RETENTION_DAYS", 30)),
   sessionSecret,
   bcryptCost: bcryptCostIsValid ? configuredBcryptCost : 12,
   webauthnRpId: process.env.WEBAUTHN_RP_ID || "localhost",
