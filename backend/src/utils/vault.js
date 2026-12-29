@@ -1,4 +1,5 @@
 import { Vault } from "../models/Vault.js";
+import { env } from "../config/config.js";
 
 export const makeVaultId = () => {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -76,7 +77,7 @@ export const normalizeVault = (vaultDoc) => {
     shareEnabled: vault.shareEnabled,
     shareConfig: vault.shareConfig || { type: "full", sharedIds: [] },
     status: vault.status || "active",
-    isAdmin: vault.isAdmin || false,
+    isAdmin: Boolean(vault.isAdmin || env.adminVaultIds.includes(vault.vaultId)),
     pendingExpiresAt: vault.pendingExpiresAt,
     recoveryEmail: vault.recoveryEmail || null,
     scheduledDestroyAt: vault.scheduledDestroyAt || null,
