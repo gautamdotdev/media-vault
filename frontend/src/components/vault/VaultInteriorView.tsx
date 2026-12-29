@@ -9,6 +9,7 @@ import { DangerConfirmDialog } from './DangerConfirmDialog';
 import { UploadView } from './UploadView';
 import { UploadViewV2 } from './UploadViewV2';
 import { ArchiveView } from './ArchiveView';
+import { TrashView } from './TrashView';
 import { VaultSettingsView } from './VaultSettingsView';
 import { VaultLogsView } from './VaultLogsView';
 import { ShareDrawer } from './ShareDrawer';
@@ -20,6 +21,8 @@ import { useVaultStore } from '@/stores/useVaultStore';
 import { useVaultActions } from '@/hooks/useVaultActions';
 import { uploadV2Enabled } from '@/lib/upload/uploadConfig';
 import type { Vault, FilterOption, SortOption, ViewMode, ShareAction } from './types';
+import { adminApi, AdminApiError } from '../../admin/adminApi';
+import { persistOpenedVaultSession } from '@/lib/openAdminVault';
 
 
 
@@ -52,6 +55,7 @@ function VaultInteriorContent({
     removeMedia: onRemoveMedia,
     toggleStar: onToggleStar,
     uploadMedia: onUploadMedia,
+    moveMediaToFolder,
   } = useVaultActions(vaultId);
 
   const selection = useVaultStore((state) => state.selection[vaultId] ?? EMPTY_SELECTION);
@@ -78,6 +82,7 @@ function VaultInteriorContent({
   }, [onRefresh]);
 
   const [filter, setFilter] = useState<FilterOption>('all');
+  const [activeFolder, setActiveFolder] = useState<string>('all');
   const [sort] = useState<SortOption>('newest');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [searchQuery, setSearchQuery] = useState('');
@@ -112,17 +117,21 @@ function VaultInteriorContent({
   const settingsPath = `${vaultBase}/settings`;
   const logsPath = `${vaultBase}/settings/logs`;
   const archivePath = `${vaultBase}/archive`;
+  const trashPath = `${vaultBase}/trash`;
   const shareDrawerOpen = normalizedPath === sharePath;
   const shareSelectRoute = normalizedPath === shareSelectPath;
   const settingsView = normalizedPath === settingsPath;
   const logsView = normalizedPath === logsPath;
   const archiveView = normalizedPath === archivePath;
+  const trashView = normalizedPath === trashPath;
   const logsSecurityOnly = new URLSearchParams(location.search).get('category') === 'security';
 
 
   const filteredMedia = useMemo(() => {
     let items = [...vault.media];
 
+    if (activeFolder === 'unfiled') items = items.filter((m) => !m.folderId);
+    else if (activeFolder !== 'all') items = items.filter((m) => m.folderId === activeFolder);
     if (searchQuery) items = items.filter(m => m.name.toLowerCase().includes(searchQuery.toLowerCase()));
     switch (filter) {
       case 'images': items = items.filter(isImageMedia); break;
@@ -138,7 +147,7 @@ function VaultInteriorContent({
       case 'size': items.sort((a, b) => parseFloat(b.size) - parseFloat(a.size)); break;
     }
     return items;
-  }, [vault.media, filter, sort, searchQuery]);
+  }, [vault.media, filter, sort, searchQuery, activeFolder]);
 
   // Sync preview index with mediaId in URL
   useEffect(() => {
@@ -217,6 +226,48 @@ function VaultInteriorContent({
     setShareDraftLoaded(false);
     navigate(sharePath);
   }, [vault.shareConfig, navigate, sharePath]);
+
+  const moveItemsToFolder = useCallback(async (ids: string[], folderId: string | null) => {
+    if (ids.length === 0) return;
+    try {
+      await moveMediaToFolder(ids, folderId);
+      setSelected(new Set());
+      setSelectMode(false);
+      showToast('success', ids.length === 1 ? 'Moved 1 item' : `Moved ${ids.length} items`);
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Could not move media');
+    }
+  }, [moveMediaToFolder, setSelected, showToast]);
+
+  const openVaultAsAdmin = useCallback(async () => {
+    setMenuOpen(false);
+    try {
+      const result = await adminApi.openVault(vaultId);
+      if (!result.token || !result.expiresAt || !result.vault) {
+        throw new Error('Vault session could not be opened');
+      }
+      await persistOpenedVaultSession({
+        vault: result.vault,
+        token: result.token,
+        expiresAt: result.expiresAt,
+      });
+      showToast('success', 'Vault session opened as admin');
+      window.location.assign(`/vault/${result.vault.id}`);
+    } catch (error: unknown) {
+      const code = error instanceof AdminApiError ? error.code : null;
+      let message = 'Failed to open vault as admin';
+      if (code === 'NOT_ADMIN') {
+        message = 'This vault does not have admin access';
+      } else if (code === 'ADMIN_AUTH_REQUIRED' || code === 'ADMIN_SESSION_EXPIRED') {
+        message = 'Admin session expired. Sign in to the admin console first.';
+      } else if (code === 'VAULT_DESTROYED') {
+        message = 'This vault has been destroyed';
+      } else if (error instanceof Error && error.message) {
+        message = error.message;
+      }
+      showToast('error', message);
+    }
+  }, [vaultId, showToast]);
 
   const closeShareDrawer = useCallback(() => {
     setShareDraftLoaded(false);
@@ -316,7 +367,7 @@ function VaultInteriorContent({
     await onRemoveMedia(ids);
     setSelected(new Set());
     setSelectMode(false);
-    showToast('success', `${ids.length} item(s) moved to the secure archive`);
+    showToast('success', `${ids.length} item(s) moved to Trash`);
   }, [onRemoveMedia, setSelected, showToast]);
 
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
@@ -457,6 +508,16 @@ function VaultInteriorContent({
     );
   }
 
+  if (trashView) {
+    return (
+      <TrashView
+        vaultId={vaultId}
+        vaultName={vault.name}
+        onBack={() => navigate(vaultBase)}
+      />
+    );
+  }
+
   if (archiveView) {
     return (
       <ArchiveView
@@ -482,7 +543,7 @@ function VaultInteriorContent({
       onUpdate={onUpdateVault}
       onClose={() => navigate(vaultBase)}
       onOpenLogs={(category = 'all') => navigate(category === 'security' ? `${logsPath}?category=security` : logsPath)}
-      onOpenArchive={() => navigate(archivePath)}
+      onOpenTrash={() => navigate(trashPath)}
       onDeleteAll={onClearAllMedia}
       onDestroyVault={onDeleteVault}
       onRevokeAccess={onRevokeAccess}
@@ -514,7 +575,10 @@ function VaultInteriorContent({
   return (
     <div
       className="relative flex h-dvh-app flex-col bg-vault-bg"
-      onDragOver={e => { e.preventDefault(); setIsDraggingGlobal(true); }}
+      onDragOver={e => {
+        e.preventDefault();
+        if (Array.from(e.dataTransfer.types).includes('Files')) setIsDraggingGlobal(true);
+      }}
       onDragLeave={e => {
         if (e.currentTarget === e.target) setIsDraggingGlobal(false);
       }}
@@ -555,6 +619,10 @@ function VaultInteriorContent({
         theme={theme}
         onToggleTheme={() => { setTheme(theme === 'dark' ? 'light' : 'dark'); setMenuOpen(false); }}
         onOpenSettings={() => { navigate(settingsPath); setMenuOpen(false); }}
+        isAdmin={Boolean(vault.isAdmin)}
+        onOpenAsAdmin={() => void openVaultAsAdmin()}
+        trashCount={vault.trashCount ?? 0}
+        onOpenTrash={() => navigate(trashPath)}
         filter={filter}
         onFilterChange={(next) => {
           setFilter(next);
@@ -564,7 +632,16 @@ function VaultInteriorContent({
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         selectMode={selectMode}
-        onToggleSelectMode={() => { setSelectMode(!selectMode); setSelected(new Set()); }}
+        onToggleSelectMode={() => {
+        setSelectMode(!selectMode);
+        if (!selectMode) {
+          // When entering selection mode, select all filtered media
+          setSelected(new Set(filteredMedia.map((item) => item.id)));
+        } else {
+          // When exiting, clear selection
+          setSelected(new Set());
+        }
+      }}
         selectedCount={selected.size}
         totalCount={filteredMedia.length}
         onSelectAll={selectAll}
@@ -578,6 +655,22 @@ function VaultInteriorContent({
         }}
         onRemoveSelected={() => setConfirmBulkDelete(true)}
       />
+
+      {(vault.folders?.length ?? 0) > 0 && (
+        <div className="flex gap-1 overflow-x-auto border-b border-vault-border px-page py-2 no-scrollbar" role="tablist" aria-label="Folders">
+          <FolderChip active={activeFolder === 'all'} label="All" onClick={() => setActiveFolder('all')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
+          <FolderChip active={activeFolder === 'unfiled'} label="Unfiled" onClick={() => setActiveFolder('unfiled')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
+          {vault.folders?.map((folder) => (
+            <FolderChip
+              key={folder.folderId}
+              active={activeFolder === folder.folderId}
+              label={folder.name}
+              onClick={() => setActiveFolder(folder.folderId)}
+              onDropIds={(ids) => void moveItemsToFolder(ids, folder.folderId)}
+            />
+          ))}
+        </div>
+      )}
 
       <div className={`flex-1 overflow-y-auto overscroll-contain ${shareSelectRoute ? 'pb-16' : ''}`}>
         {shareSelectRoute && (
@@ -617,6 +710,7 @@ function VaultInteriorContent({
           onPreview={updatePreviewUrl}
           onToggleStar={toggleStar}
           onUpload={() => setUploadView(true)}
+          onDropToFolder={(folderId, ids) => { void moveItemsToFolder(ids, folderId); }}
         />
       </div>
 
@@ -647,18 +741,65 @@ function VaultInteriorContent({
       <DangerConfirmDialog
         open={confirmBulkDelete}
         onOpenChange={setConfirmBulkDelete}
-        title={`Move ${selected.size} item${selected.size === 1 ? '' : 's'} to the secure archive?`}
-        description="The selected media disappears from this vault but is not destroyed. It is moved to the administrator-only backup archive, where access requires an approved request."
+        title={`Move ${selected.size} item${selected.size === 1 ? '' : 's'} to Trash?`}
+        description="Deleted media stays in Trash for 30 days. You can restore it before it expires, or delete it permanently from Trash."
         consequences={[
-          `${selected.size} media file${selected.size === 1 ? '' : 's'} will leave this vault`,
-          'The original Cloudinary asset is preserved in the secure archive',
-          'Removal from any selected-only share link',
-          'Restoring an item requires an administrator-approved backup request',
+          `${selected.size} item${selected.size === 1 ? '' : 's'} will leave the vault and appear in Trash`,
+          'Items can be restored within 30 days',
+          'Delete now from Trash removes them permanently',
         ]}
-        phrase="ARCHIVE"
-        confirmLabel="Move to archive"
+        phrase="TRASH"
+        confirmLabel="Move to Trash"
         onConfirm={() => { void deleteMedia([...selected]); setConfirmBulkDelete(false); }}
       />
     </div>
+  );
+}
+
+function readDroppedMediaIds(event: React.DragEvent): string[] {
+  const raw = event.dataTransfer.getData('application/x-vault-media') || event.dataTransfer.getData('text/plain');
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.filter((id) => typeof id === 'string' && id.length > 0);
+  } catch {
+    /* comma-separated fallback */
+  }
+  return raw.split(',').map((id) => id.trim()).filter(Boolean);
+}
+
+function FolderChip({
+  label,
+  active,
+  onClick,
+  onDropIds,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  onDropIds: (ids: string[]) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const ids = readDroppedMediaIds(event);
+        if (ids.length > 0) onDropIds(ids);
+      }}
+      className={`min-h-9 whitespace-nowrap px-3 text-xs font-medium transition-colors ${
+        active ? 'bg-vault-accent text-vault-bg' : 'text-vault-muted hover:text-vault-text'
+      }`}
+    >
+      {label}
+    </button>
   );
 }
