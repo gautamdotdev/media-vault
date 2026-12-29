@@ -11,6 +11,12 @@ const storageSettingsSchema = new mongoose.Schema(
     fillThresholdPct: { type: Number, default: 90, min: 1, max: 100 },
     defaultAcceptingUploads: { type: Boolean, default: true },
     roundRobinCursor: { type: Number, default: 0 },
+    // Replication: store multiple copies of every uploaded asset across
+    // configured storage accounts/providers. `replicationCopies` is the total
+    // number of copies including the primary copy.
+    replicationEnabled: { type: Boolean, default: false },
+    replicationCopies: { type: Number, default: 2, min: 1, max: 5 },
+    replicationTargetKeys: { type: [String], default: [] },
   },
   { timestamps: true, bufferCommands: false },
 );
