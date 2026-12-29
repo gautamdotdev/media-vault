@@ -255,6 +255,8 @@ export const getStorageAccounts = asyncHandler(async (_req, res) => {
       fillThresholdPct: settings.fillThresholdPct,
       defaultAcceptingUploads: settings.defaultAcceptingUploads,
       primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
+      primaryServerUrl: settings.primaryServerUrl || null,
+      secondaryServerUrl: settings.secondaryServerUrl || null,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,
       replicationTargetKeys: settings.replicationTargetKeys || [],
@@ -320,6 +322,8 @@ export const getStorageSettings = asyncHandler(async (_req, res) => {
       fillThresholdPct: settings.fillThresholdPct,
       defaultAcceptingUploads: settings.defaultAcceptingUploads,
       primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
+      primaryServerUrl: settings.primaryServerUrl || null,
+      secondaryServerUrl: settings.secondaryServerUrl || null,
       roundRobinCursor: settings.roundRobinCursor,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,
@@ -346,6 +350,9 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
     }
     settings.primaryStorageAccountKey = key;
   }
+  for (const field of ["primaryServerUrl", "secondaryServerUrl"]) {
+    if (req.body[field] !== undefined) settings[field] = req.body[field] || null;
+  }
   if (req.body.replicationEnabled !== undefined) {
     settings.replicationEnabled = Boolean(req.body.replicationEnabled);
   }
@@ -370,6 +377,8 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
       fillThresholdPct: settings.fillThresholdPct,
       defaultAcceptingUploads: settings.defaultAcceptingUploads,
       primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
+      primaryServerUrl: settings.primaryServerUrl || null,
+      secondaryServerUrl: settings.secondaryServerUrl || null,
       roundRobinCursor: settings.roundRobinCursor,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,

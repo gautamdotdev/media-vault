@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { Clock, Database, HardDrive, Loader2, MonitorSmartphone, RefreshCw, ShieldCheck, Timer, Trash2 } from "lucide-react";
+import { Clock, Database, HardDrive, Loader2, MonitorSmartphone, RefreshCw, Settings2, ShieldCheck, Timer, Trash2 } from "lucide-react";
+import { API_BASE, configureApiEndpoints } from "@/lib/api";
 import { getAdminSnapshot, subscribeAdminSession } from "../adminSession";
 import { getAdminCacheStats } from "../adminCache";
 import { formatDuration, formatRelative } from "../format";
+import { adminApi } from "../adminApi";
 import {
   clearAdminConsoleCache,
   clearAppCache,
@@ -11,7 +13,7 @@ import {
   hardReload,
   type CacheReport,
 } from "@/lib/cacheManager";
-import { AdminBadge, AdminButton, AdminCard } from "../components/AdminUI";
+import { AdminBadge, AdminButton, AdminCard, AdminError, AdminField, AdminInput } from "../components/AdminUI";
 import { useAdminConsole } from "../adminContext";
 
 export function SettingsPanel() {
@@ -135,6 +137,8 @@ export function SettingsPanel() {
         </div>
       </AdminCard>
 
+      <ApiServerSettings />
+
       <AdminCard
         title="Cache & local data"
         description="Cached responses make panels open instantly. Clear them if data looks stale."
@@ -200,6 +204,99 @@ export function SettingsPanel() {
         </p>
       </AdminCard>
     </div>
+  );
+}
+
+function ApiServerSettings() {
+  const { runDestructive, notify } = useAdminConsole();
+  const [serverUrls, setServerUrls] = useState({ primary: "", secondary: "" });
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void adminApi
+      .getStorageSettings()
+      .then((settings) => {
+        if (!active) return;
+        setServerUrls({
+          primary: settings.primaryServerUrl || API_BASE,
+          secondary: settings.secondaryServerUrl || "",
+        });
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setError(loadError instanceof Error ? loadError.message : "Could not load API server URLs");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const save = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const primaryServerUrl = serverUrls.primary.trim() || API_BASE || null;
+    const secondaryServerUrl = serverUrls.secondary.trim() || null;
+    setBusy(true);
+    setError(null);
+    try {
+      await runDestructive(() =>
+        adminApi.updateStorageSettings({ primaryServerUrl, secondaryServerUrl }),
+      );
+      configureApiEndpoints({ primaryServerUrl, secondaryServerUrl });
+      setServerUrls({
+        primary: primaryServerUrl || API_BASE,
+        secondary: secondaryServerUrl || "",
+      });
+      notify("API server URLs saved", "success");
+    } catch (saveError) {
+      const message = saveError instanceof Error ? saveError.message : "Could not save API server URLs";
+      setError(message);
+      notify(message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AdminCard
+      title="API server URLs"
+      description="The build-time .env URL is the primary server by default. Enter another URL as primary to use it first; the .env URL remains the final fallback."
+    >
+      {error && <AdminError>{error}</AdminError>}
+      <form onSubmit={(event) => void save(event)} className="grid gap-3 sm:grid-cols-2">
+        <AdminField label="Primary server URL">
+          <AdminInput
+            type="url"
+            value={serverUrls.primary}
+            onChange={(event) => setServerUrls({ ...serverUrls, primary: event.target.value })}
+            placeholder="https://api.example.com"
+          />
+        </AdminField>
+        <AdminField label="Secondary server URL">
+          <AdminInput
+            type="url"
+            value={serverUrls.secondary}
+            onChange={(event) => setServerUrls({ ...serverUrls, secondary: event.target.value })}
+            placeholder="https://api-backup.example.com"
+          />
+        </AdminField>
+        <div className="text-xs text-vault-muted sm:col-span-2">
+          Build-time .env URL: {API_BASE || "same origin"} (default primary and final fallback)
+        </div>
+        <div className="sm:col-span-2">
+          <AdminButton type="submit" size="sm" disabled={loading || busy}>
+            {busy || loading ? <Loader2 size={13} className="animate-spin" /> : <Settings2 size={13} />}
+            {loading ? "Loading server URLs" : busy ? "Saving server URLs" : "Save server URLs"}
+          </AdminButton>
+        </div>
+      </form>
+    </AdminCard>
   );
 }
 

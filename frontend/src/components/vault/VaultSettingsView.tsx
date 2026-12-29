@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  ArrowRightLeft,
   ChevronRight,
   Clock,
   Download,
@@ -31,7 +32,7 @@ import {
   SettingsSubScreen,
   type SettingsCategory,
 } from './settings/SettingsPrimitives';
-import type { Vault } from './types';
+import { getFolderDescendantIds, getFolderPath, type Vault } from './types';
 
 const SECTION_IDS = [
   'details',
@@ -61,7 +62,7 @@ const SEARCH_INDEX: Array<{ section: SectionId; label: string; anchor?: string; 
   { section: 'access', label: 'Remove from this device', anchor: 'remove-device', keywords: 'logout sign out local' },
   { section: 'export', label: 'Export vault', anchor: 'export', keywords: 'download zip backup' },
   { section: 'storage', label: 'Cached media', anchor: 'cache', keywords: 'storage clear app cache refresh' },
-  { section: 'folders', label: 'Folders', anchor: 'folders', keywords: 'create rename delete organize directory' },
+  { section: 'folders', label: 'Folders', anchor: 'folders', keywords: 'create rename move delete organize directory' },
   { section: 'archive', label: 'Trash', anchor: 'trash', keywords: 'deleted restore recover bin' },
   { section: 'danger', label: 'Move all media to Trash', anchor: 'trash-all', keywords: 'clear empty remove delete' },
   { section: 'danger', label: 'Destroy vault', anchor: 'destroy-vault', keywords: 'delete permanent remove' },
@@ -122,11 +123,20 @@ export function VaultSettingsView({
   const [savingRecovery, setSavingRecovery] = useState(false);
   const [scheduledInput, setScheduledInput] = useState(toDateTimeLocal(vault.scheduledDestroyAt));
   const [savingSchedule, setSavingSchedule] = useState(false);
-  const { setRecoveryEmail, updateDestructionSchedule, createFolder, renameFolder, deleteFolder } = useVaultActions(vault.id);
+  const {
+    setRecoveryEmail,
+    updateDestructionSchedule,
+    createFolder,
+    renameFolder,
+    moveFolder,
+    deleteFolder,
+  } = useVaultActions(vault.id);
   const [folderName, setFolderName] = useState('');
   const [folderBusy, setFolderBusy] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const [moveParentId, setMoveParentId] = useState('');
   const { showToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -649,19 +659,72 @@ export function VaultSettingsView({
                 <ul className="divide-y divide-vault-border border border-vault-border">
                   {(vault.folders ?? []).map((folder) => {
                     const renaming = renamingId === folder.folderId;
+                    const moving = movingId === folder.folderId;
+                    const folders = vault.folders ?? [];
+                    const excludedIds = getFolderDescendantIds(folder.folderId, folders);
                     return (
-                      <li key={folder.folderId} className="flex items-center gap-2 px-3 py-2">
+                      <li key={folder.folderId} className="flex flex-wrap items-center gap-2 px-3 py-2">
                         {renaming ? (
                           <input
                             value={renameValue}
                             onChange={(event) => setRenameValue(event.target.value)}
-                            aria-label={`Rename ${folder.name}`}
+                            aria-label={`Rename ${getFolderPath(folder, vault.folders ?? [])}`}
                             className="min-h-11 min-w-0 flex-1 border border-vault-border bg-vault-elevated px-2 text-sm text-vault-text focus:outline-none"
                           />
                         ) : (
-                          <p className="min-w-0 flex-1 truncate text-sm text-vault-text">{folder.name}</p>
+                          <p className="min-w-0 flex-1 truncate text-sm text-vault-text">
+                            {getFolderPath(folder, folders)}
+                          </p>
                         )}
-                        {renaming ? (
+                        {moving ? (
+                          <>
+                            <label className="sr-only" htmlFor={`move-folder-${folder.folderId}`}>
+                              Move {getFolderPath(folder, folders)} into
+                            </label>
+                            <select
+                              id={`move-folder-${folder.folderId}`}
+                              value={moveParentId}
+                              onChange={(event) => setMoveParentId(event.target.value)}
+                              className="min-h-11 min-w-0 flex-1 border border-vault-border bg-vault-elevated px-2 text-xs text-vault-text"
+                            >
+                              <option value="">Root</option>
+                              {folders
+                                .filter((candidate) => !excludedIds.has(candidate.folderId))
+                                .map((candidate) => (
+                                  <option key={candidate.folderId} value={candidate.folderId}>
+                                    {getFolderPath(candidate, folders)}
+                                  </option>
+                                ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={folderBusy !== null}
+                              onClick={() => {
+                                setFolderBusy(folder.folderId);
+                                void moveFolder(folder.folderId, moveParentId || null)
+                                  .then(() => {
+                                    setMovingId(null);
+                                    showToast('success', 'Folder moved');
+                                  })
+                                  .catch((error: unknown) => {
+                                    showToast('error', error instanceof Error ? error.message : 'Could not move folder');
+                                  })
+                                  .finally(() => setFolderBusy(null));
+                              }}
+                              className="min-h-11 px-2 text-xs font-medium text-vault-text hover:bg-vault-elevated disabled:opacity-40"
+                            >
+                              Move
+                            </button>
+                            <button
+                              type="button"
+                              disabled={folderBusy !== null}
+                              onClick={() => setMovingId(null)}
+                              className="min-h-11 px-2 text-xs text-vault-muted hover:bg-vault-elevated"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : renaming ? (
                           <button
                             type="button"
                             disabled={folderBusy !== null}
@@ -684,24 +747,52 @@ export function VaultSettingsView({
                             Save
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRenamingId(folder.folderId);
-                              setRenameValue(folder.name);
-                            }}
-                            className="min-h-11 px-2 text-xs text-vault-muted hover:bg-vault-elevated hover:text-vault-text"
-                          >
-                            Rename
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingId(folder.folderId);
+                                setRenameValue(folder.name);
+                              }}
+                              className="min-h-11 px-2 text-xs text-vault-muted hover:bg-vault-elevated hover:text-vault-text"
+                            >
+                              Rename
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMoveParentId(folder.parentFolderId || '');
+                                setMovingId(folder.folderId);
+                              }}
+                              className="flex min-h-11 items-center gap-1 px-2 text-xs text-vault-muted hover:bg-vault-elevated hover:text-vault-text"
+                            >
+                              <ArrowRightLeft size={13} />
+                              Move
+                            </button>
+                          </>
                         )}
-                        <button
+                        {!moving && <button
                           type="button"
                           disabled={folderBusy !== null}
                           onClick={() => {
+                            const mediaCount = vault.media.filter(
+                              (item) => !item.trashedAt && excludedIds.has(item.folderId || ''),
+                            ).length;
+                            const folderCount = excludedIds.size;
+                            const confirmed = window.confirm(
+                              `Delete “${folder.name}” and its nested folders? This removes ${folderCount} folder(s); ${mediaCount} active media item(s) in the folder tree will be moved to Trash.`,
+                            );
+                            if (!confirmed) return;
                             setFolderBusy(folder.folderId);
                             void deleteFolder(folder.folderId)
-                              .then(() => showToast('success', `Folder “${folder.name}” deleted`))
+                              .then(() =>
+                                showToast(
+                                  'success',
+                                  mediaCount
+                                    ? `${mediaCount} media item(s) moved to Trash; folder deleted`
+                                    : `Folder “${folder.name}” deleted`,
+                                ),
+                              )
                               .catch((error: unknown) => {
                                 showToast('error', error instanceof Error ? error.message : 'Could not delete folder');
                               })
@@ -710,7 +801,7 @@ export function VaultSettingsView({
                           className="min-h-11 px-2 text-xs text-vault-danger hover:bg-vault-danger/10 disabled:opacity-40"
                         >
                           Delete
-                        </button>
+                        </button>}
                       </li>
                     );
                   })}

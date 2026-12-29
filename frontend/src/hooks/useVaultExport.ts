@@ -3,7 +3,8 @@ import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/vault/Toast';
-import type { Vault } from '@/components/vault/types';
+import { absoluteMediaUrl } from '@/components/vault/mediaUrls';
+import { getFolderPath, type Vault } from '@/components/vault/types';
 
 /** Shared ZIP export logic used by the toolbar menu and the settings screen. */
 export function useVaultExport(vault: Vault) {
@@ -27,7 +28,10 @@ export function useVaultExport(vault: Vault) {
       const folderNames = new Map(
         (vault.folders ?? []).map((folder) => [
           folder.folderId,
-          folder.name.replace(/[\\/]/g, "_"),
+          getFolderPath(folder, vault.folders ?? [])
+            .split(" / ")
+            .map((segment) => segment.replace(/[\\/]/g, "_"))
+            .join("/"),
         ]),
       );
       const mediaWithUrls = vault.media.filter((media) => media.url);
@@ -35,7 +39,7 @@ export function useVaultExport(vault: Vault) {
       for (const media of mediaWithUrls) {
         try {
           if (!media.url) continue;
-          const response = await fetch(media.url);
+          const response = await fetch(absoluteMediaUrl(media.url));
           if (!response.ok) throw new Error(`Media download failed (${response.status})`);
           const blob = await response.blob();
           const ext = media.name.split('.').pop() || (media.type === 'image' ? 'jpg' : 'mp4');

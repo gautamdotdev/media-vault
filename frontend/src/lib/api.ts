@@ -8,16 +8,129 @@ import type {
 import { authHeaders } from "./session";
 import { getDeviceHeaders } from "./deviceInfo";
 
-let base = (import.meta.env.VITE_API_BASE_URL ?? "").trim();
+const base = (import.meta.env.VITE_API_BASE_URL ?? "").trim();
 if (import.meta.env.PROD && !base) {
   console.error("[api] VITE_API_BASE_URL is not set. Set it in Vercel and redeploy the frontend.");
 }
-while (base.endsWith("/")) base = base.slice(0, -1);
-if (base.endsWith("/api")) base = base.slice(0, -4);
-export const API_BASE = base;
-export const apiUrl = (path: string) => API_BASE + (path.startsWith("/") ? path : "/" + path);
+function normalizeApiBase(value: string): string {
+  let normalized = value.trim();
+  while (normalized.endsWith("/")) normalized = normalized.slice(0, -1);
+  if (normalized.endsWith("/api")) normalized = normalized.slice(0, -4);
+  return normalized;
+}
+
+const DEFAULT_API_BASE = normalizeApiBase(base);
+const API_ENDPOINTS_CACHE_KEY = "media-vault-api-endpoints";
+type ApiEndpointConfig = {
+  primaryServerUrl?: string | null;
+  secondaryServerUrl?: string | null;
+};
+
+function isApiEndpointConfig(value: unknown): value is ApiEndpointConfig {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const config = value as Record<string, unknown>;
+  return ["primaryServerUrl", "secondaryServerUrl"].every(
+    (key) => config[key] === undefined || config[key] === null || typeof config[key] === "string",
+  );
+}
+
+let apiBases = [DEFAULT_API_BASE];
+let activeApiBaseIndex = 0;
+let endpointInitialization: Promise<void> | null = null;
+export const API_BASE = DEFAULT_API_BASE;
+export const getApiBase = () => apiBases[activeApiBaseIndex] ?? DEFAULT_API_BASE;
+export const apiUrl = (path: string) =>
+  getApiBase() + (path.startsWith("/") ? path : "/" + path);
+
+export function configureApiEndpoints({
+  primaryServerUrl,
+  secondaryServerUrl,
+}: {
+  primaryServerUrl?: string | null;
+  secondaryServerUrl?: string | null;
+}): void {
+  apiBases = [
+    ...new Set(
+      [primaryServerUrl || DEFAULT_API_BASE, secondaryServerUrl, DEFAULT_API_BASE]
+        .map((value) => normalizeApiBase(value || "")),
+    ),
+  ];
+  if (!apiBases.length) apiBases = [""];
+  activeApiBaseIndex = 0;
+  try {
+    window.localStorage.setItem(
+      API_ENDPOINTS_CACHE_KEY,
+      JSON.stringify({ primaryServerUrl, secondaryServerUrl }),
+    );
+  } catch (error) {
+    console.warn("[api] Could not cache server URL settings in this browser.", error);
+  }
+}
+
+export function initializeApiEndpoints(): Promise<void> {
+  if (endpointInitialization) return endpointInitialization;
+  endpointInitialization = (async () => {
+    let hasCachedEndpoints = false;
+    try {
+      const cached = window.localStorage.getItem(API_ENDPOINTS_CACHE_KEY);
+      if (cached) {
+        const config: unknown = JSON.parse(cached);
+        if (isApiEndpointConfig(config)) {
+          configureApiEndpoints(config);
+          hasCachedEndpoints = true;
+        } else {
+          console.warn("[api] Cached server URL settings have an invalid shape.");
+        }
+      }
+    } catch (error) {
+      console.warn("[api] Cached server URL settings could not be read.", error);
+    }
+
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 1500);
+    try {
+      const response = await fetch(`${DEFAULT_API_BASE}/api/runtime-config`, {
+        signal: controller.signal,
+        cache: "no-store",
+        credentials: "omit",
+      });
+      if (!response.ok) return;
+      const config: unknown = await response.json();
+      if (isApiEndpointConfig(config)) configureApiEndpoints(config);
+      else console.warn("[api] Runtime server config has an invalid shape.");
+    } catch (error) {
+      console.warn(
+        `[api] Runtime server config unavailable; using ${hasCachedEndpoints ? "cached" : "build-time"} API URLs.`,
+        error,
+      );
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  })();
+  return endpointInitialization;
+}
+
+export async function fetchApi(path: string, init?: RequestInit): Promise<Response> {
+  await initializeApiEndpoints();
+  const startIndex = activeApiBaseIndex;
+  let lastError: unknown;
+  for (let offset = 0; offset < apiBases.length; offset += 1) {
+    const index = (startIndex + offset) % apiBases.length;
+    const url = apiBases[index] + (path.startsWith("/") ? path : `/${path}`);
+    try {
+      const response = await fetch(url, init);
+      activeApiBaseIndex = index;
+      return response;
+    } catch (error) {
+      if (init?.signal?.aborted) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Could not reach any configured API server.");
+}
 
 const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
+  await initializeApiEndpoints();
   const url = apiUrl(path);
   if (!import.meta.env.PROD) {
     console.log(`[api] ${init?.method || "GET"} ${url}`);
@@ -26,7 +139,8 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   Object.entries(getDeviceHeaders()).forEach(([key, value]) => {
     if (value && !headers.has(key)) headers.set(key, value);
   });
-  const response = await fetch(url, { ...init, headers });
+  const response = await fetchApi(path, { ...init, headers });
+  const resolvedUrl = apiUrl(path);
   if (!response.ok) {
     const text = await response.text();
     let message = text || "Request failed";
@@ -35,14 +149,14 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
       // A shape without `success` means this isn't the Media Vault API — almost
       // always a wrong VITE_API_BASE_URL (wrong port or another local project).
       if (data.error && data.success === undefined) {
-        message = `${data.error} — ${url} is not the Media Vault API. Check VITE_API_BASE_URL and that the backend is running.`;
+        message = `${data.error} — ${resolvedUrl} is not the Media Vault API. Check the configured API server URLs and that the backend is running.`;
       } else {
         message = data.message || message;
       }
     } catch { /* ignore */ }
     const err = new Error(message) as Error & { status?: number; url?: string };
     err.status = response.status;
-    err.url = url;
+    err.url = resolvedUrl;
     throw err;
   }
   return response.json();
@@ -724,11 +838,11 @@ export const api = {
 
   // ----------------------------------------------------------- Folders
 
-  async createFolder(vaultId: string, name: string): Promise<Vault> {
+  async createFolder(vaultId: string, name: string, parentFolderId: string | null = null): Promise<Vault> {
     const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/folders`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, parentFolderId }),
     });
     return data.vault;
   },
@@ -740,6 +854,22 @@ export const api = {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
         body: JSON.stringify({ name }),
+      },
+    );
+    return data.vault;
+  },
+
+  async moveFolder(
+    vaultId: string,
+    folderId: string,
+    parentFolderId: string | null,
+  ): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(
+      `/api/vaults/${vaultId}/folders/${encodeURIComponent(folderId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+        body: JSON.stringify({ parentFolderId }),
       },
     );
     return data.vault;

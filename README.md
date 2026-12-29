@@ -122,6 +122,10 @@ storage accounts saved in MongoDB cannot be decrypted.
 
 The frontend project needs `VITE_API_BASE_URL=https://media-vault-backend.vercel.app`
 (origin only — no `/api` suffix) and `VITE_UPLOAD_V2=true`.
+After deployment, the Admin Settings panel can set primary and secondary API server
+URLs; requests fall back to the build-time `VITE_API_BASE_URL` when those servers
+cannot be reached. Each configured backend must allow the frontend origin in its
+`FRONTEND_URL` / `FRONTEND_URLS` CORS settings.
 
 > Deploy the backend and frontend together. Upload signatures no longer include a
 > separate `folder` parameter (the vault folder is part of `public_id`); an old cached
@@ -258,10 +262,12 @@ clients installed before that change.
 
 ```bash
 cd backend
-docker compose up --build
+docker compose pull
+docker compose up -d
 ```
 
-The image runs `node index.js` on port `5000`, maps `5000:5000`, enables the internal
+Compose pulls `makwanagautam/media-vault-server:latest` and starts it on port `5001`,
+maps `5001:5001`, enables the internal
 sweeper, and healthchecks `GET /health`. If you run multiple replicas, the
 `SweeperLock` lease prevents duplicate sweeps.
 

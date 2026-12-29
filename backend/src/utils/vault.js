@@ -60,6 +60,7 @@ export function mediaToClient(m) {
 export const normalizeFolder = (folder) => ({
   folderId: folder.folderId,
   name: folder.name,
+  parentFolderId: folder.parentFolderId || null,
   createdAt: folder.createdAt || null,
   updatedAt: folder.updatedAt || null,
 });

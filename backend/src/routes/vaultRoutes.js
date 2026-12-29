@@ -43,6 +43,7 @@ import {
   destructionScheduleSchema,
   folderNameSchema,
   folderParams,
+  folderUpdateSchema,
   getMediaQuerySchema,
   getVaultsQuerySchema,
   moveMediaFolderSchema,
@@ -170,7 +171,7 @@ router.post(
 );
 router.patch(
   "/vaults/:vaultId/folders/:folderId",
-  validate({ params: folderParams, body: folderNameSchema }),
+  validate({ params: folderParams, body: folderUpdateSchema }),
   requireSession,
   updateFolder,
 );

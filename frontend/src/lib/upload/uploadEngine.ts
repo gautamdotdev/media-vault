@@ -1,6 +1,6 @@
 import PQueue from "p-queue";
 import pRetry from "p-retry";
-import { apiUrl } from "../api";
+import { fetchApi } from "../api";
 import { authHeaders } from "../session";
 import { getDeviceHeaders } from "../deviceInfo";
 
@@ -295,7 +295,7 @@ async function uploadChunked(
   // The final chunk response already describes the finished asset. The explicit
   // completion call confirms processing and is used as the source of truth.
   try {
-    const response = await fetch(apiUrl("/api/uploads/complete-chunked"), {
+    const response = await fetchApi("/api/uploads/complete-chunked", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

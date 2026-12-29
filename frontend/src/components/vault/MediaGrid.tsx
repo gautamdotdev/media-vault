@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Star, Play, Check } from 'lucide-react';
+import { Star, Play, Check, GripVertical } from 'lucide-react';
 import { VaultImage, VaultVideoThumb } from './mediaThumbs';
 import { isImageMedia, isVideoMedia } from './mediaType';
 import { useLongPress } from '@/hooks/use-long-press';
@@ -348,7 +348,35 @@ interface TileProps {
   onPointerDragStart: (event: React.PointerEvent, id: string) => void;
 }
 
-function SelectionBadge({ selected }: { selected: boolean }) {
+function SelectionBadge({
+  selected,
+  onPointerDragStart,
+  mediaId,
+}: {
+  selected: boolean;
+  onPointerDragStart?: (event: React.PointerEvent, id: string) => void;
+  mediaId?: string;
+}) {
+  if (selected && onPointerDragStart && mediaId) {
+    return (
+      <button
+        type="button"
+        data-selection-drag-handle
+        aria-label="Drag selected media"
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          onPointerDragStart(event, mediaId);
+        }}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        className="absolute left-2 top-2 z-10 flex h-7 w-7 touch-none items-center justify-center rounded-full border border-white/30 bg-black/65 text-white shadow backdrop-blur-md"
+      >
+        <GripVertical size={13} />
+      </button>
+    );
+  }
   return (
     <span
       aria-hidden
@@ -405,7 +433,6 @@ const GridTile = memo(function GridTile({
       data-media-id={item.id}
       {...longPressHandlers}
       onPointerDown={(event) => {
-        onPointerDragStart(event, item.id);
         longPressHandlers.onPointerDown(event);
       }}
       onClick={onClick}
@@ -413,7 +440,7 @@ const GridTile = memo(function GridTile({
       className={`media-surface group relative mb-3 break-inside-avoid cursor-pointer select-none overflow-hidden rounded-[14px] outline-none transition-all ${
         selected ? 'ring-2 ring-inset ring-vault-accent' : 'ring-1 ring-inset ring-transparent'
       } ${isDragging ? 'scale-90 opacity-50' : ''}`}
-      style={{ touchAction: selectMode ? 'none' : 'pan-y' }}
+      style={{ touchAction: 'pan-y' }}
     >
       <div className="relative overflow-hidden rounded-[14px] bg-vault-elevated" style={{ aspectRatio }}>
         {isImageMedia(item) && item.url ? (
@@ -476,7 +503,13 @@ const GridTile = memo(function GridTile({
           <Star size={16} className={item.starred ? 'fill-white text-white' : 'text-white/70'} />
         </button>
 
-        {(showShareCheckboxes || selectMode) && <SelectionBadge selected={selected} />}
+        {(showShareCheckboxes || selectMode) && (
+          <SelectionBadge
+            selected={selected}
+            onPointerDragStart={onPointerDragStart}
+            mediaId={item.id}
+          />
+        )}
 
         {isShared && !showShareCheckboxes && (
           <span           className="pointer-events-none absolute right-12 top-2 rounded-md bg-black/65 px-2 py-1 text-[9px] font-medium text-white">
@@ -518,7 +551,6 @@ const ListTile = memo(function ListTile({
       data-media-id={item.id}
       {...longPressHandlers}
       onPointerDown={(event) => {
-        onPointerDragStart(event, item.id);
         longPressHandlers.onPointerDown(event);
       }}
       onClick={onClick}
@@ -526,7 +558,7 @@ const ListTile = memo(function ListTile({
       className={`media-surface flex min-h-14 cursor-pointer select-none items-center gap-3 border-b border-vault-border/40 px-2 py-2 transition-all outline-none hover:bg-vault-elevated ${
         selected ? 'bg-vault-accent/10 ring-2 ring-inset ring-vault-accent' : ''
       } ${isDragging ? 'scale-95 opacity-50' : ''}`}
-      style={{ touchAction: selectMode ? 'none' : 'pan-y' }}
+      style={{ touchAction: 'pan-y' }}
     >
       <div className="relative h-12 w-12 flex-shrink-0 overflow-hidden bg-vault-elevated">
         {isImageMedia(item) && item.url ? (
@@ -543,7 +575,13 @@ const ListTile = memo(function ListTile({
             <Play size={14} className="text-vault-muted" />
           </div>
         )}
-        {(isSelectedForShare || isSelected) && <SelectionBadge selected />}
+        {(isSelectedForShare || isSelected) && (
+          <SelectionBadge
+            selected={isSelected}
+            onPointerDragStart={onPointerDragStart}
+            mediaId={item.id}
+          />
+        )}
       </div>
 
       <div className="min-w-0 flex-1">

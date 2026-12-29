@@ -136,9 +136,9 @@ export function useVaultActions(vaultId: string) {
   }, []);
 
   const createFolder = useCallback(
-    async (name: string) => {
+    async (name: string, parentFolderId: string | null = null) => {
       requireOnline("Connect to the internet to create folders.");
-      const updated = await api.createFolder(vaultId, name);
+      const updated = await api.createFolder(vaultId, name, parentFolderId);
       await commit(updated);
       return updated;
     },
@@ -149,6 +149,16 @@ export function useVaultActions(vaultId: string) {
     async (folderId: string, name: string) => {
       requireOnline("Connect to the internet to rename folders.");
       const updated = await api.renameFolder(vaultId, folderId, name);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
+  );
+
+  const moveFolder = useCallback(
+    async (folderId: string, parentFolderId: string | null) => {
+      requireOnline("Connect to the internet to move folders.");
+      const updated = await api.moveFolder(vaultId, folderId, parentFolderId);
       await commit(updated);
       return updated;
     },
@@ -332,6 +342,7 @@ export function useVaultActions(vaultId: string) {
     uploadMedia,
     createFolder,
     renameFolder,
+    moveFolder,
     deleteFolder,
     moveMediaToFolder,
     restoreTrash,

@@ -1,6 +1,15 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, FolderPlus, Share2, SlidersHorizontal, Upload } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronRight,
+  Folder,
+  FolderPlus,
+  MoreVertical,
+  Share2,
+  SlidersHorizontal,
+  Upload,
+} from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useToast } from './Toast';
@@ -22,7 +31,15 @@ import { useVaultStore } from '@/stores/useVaultStore';
 import { useVaultActions } from '@/hooks/useVaultActions';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { uploadV2Enabled } from '@/lib/upload/uploadConfig';
-import type { Vault, FilterOption, SortOption, ViewMode, ShareAction } from './types';
+import {
+  getFolderDescendantIds,
+  getFolderPath,
+  type Vault,
+  type FilterOption,
+  type SortOption,
+  type ViewMode,
+  type ShareAction,
+} from './types';
 import { adminApi, AdminApiError } from '../../admin/adminApi';
 import { setAdminSession } from '../../admin/adminSession';
 
@@ -48,6 +65,8 @@ function VaultInteriorContent({
   const theme = useVaultStore((state) => state.theme);
   const setTheme = useVaultStore((state) => state.setTheme);
   const isMobile = useIsMobile();
+  const navigate = useNavigate();
+  const location = useLocation();
   const {
     lock: onLock,
     revokeAccess: onRevokeAccess,
@@ -60,6 +79,9 @@ function VaultInteriorContent({
     uploadMedia: onUploadMedia,
     moveMediaToFolder,
     createFolder,
+    renameFolder,
+    moveFolder,
+    deleteFolder,
   } = useVaultActions(vaultId);
 
   const selection = useVaultStore((state) => state.selection[vaultId] ?? EMPTY_SELECTION);
@@ -85,18 +107,73 @@ function VaultInteriorContent({
     finally { setRefreshing(false); }
   }, [onRefresh]);
 
-  const [filter, setFilter] = useState<FilterOption>('all');
-  const [activeFolder, setActiveFolder] = useState<string>('all');
-  const [sort, setSort] = useState<SortOption>('newest');
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
-  const [selectMode, setSelectMode] = useState(false);
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [uploadView, setUploadView] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const vaultBase = `/vault/${vaultId}`;
+  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
+  const routeSegments = normalizedPath.startsWith(`${vaultBase}/`)
+    ? normalizedPath.slice(vaultBase.length + 1).split('/')
+    : [];
+  const routedFolderId =
+    routeSegments[0] === 'folder' && routeSegments[1]
+      ? decodeURIComponent(routeSegments[1])
+      : null;
+  const currentFolderId =
+    !routedFolderId || (vault.folders || []).some((folder) => folder.folderId === routedFolderId)
+      ? routedFolderId || 'all'
+      : 'all';
+  const mediaId =
+    routeSegments[0] === 'm'
+      ? routeSegments[1]
+      : routeSegments[0] === 'folder' && routeSegments[2] === 'm'
+        ? routeSegments[3]
+        : undefined;
+  const folderPagePath = (folderId: string | null) =>
+    folderId ? `${vaultBase}/folder/${encodeURIComponent(folderId)}` : vaultBase;
+  const routeParams = new URLSearchParams(location.search);
+  const filterValues: FilterOption[] = ['all', 'images', 'videos', 'starred', 'recent'];
+  const sortValues: SortOption[] = ['newest', 'oldest', 'name', 'size'];
+  const viewValues: ViewMode[] = ['grid', 'list'];
+  const filter = filterValues.find((value) => value === routeParams.get('filter')) || 'all';
+  const sort = sortValues.find((value) => value === routeParams.get('sort')) || 'newest';
+  const viewMode = viewValues.find((value) => value === routeParams.get('view')) || 'grid';
+  const selectMode = routeParams.get('select') === '1';
+  const updateRouteParam = useCallback(
+    (key: string, value: string | null) => {
+      const params = new URLSearchParams(location.search);
+      if (value) params.set(key, value);
+      else params.delete(key);
+      const search = params.toString();
+      navigate(
+        { pathname: location.pathname, search: search ? `?${search}` : '' },
+        { replace: true },
+      );
+    },
+    [location.pathname, location.search, navigate],
+  );
+  const setFilter = useCallback(
+    (value: FilterOption) => updateRouteParam('filter', value === 'all' ? null : value),
+    [updateRouteParam],
+  );
+  const setSort = useCallback(
+    (value: SortOption) => updateRouteParam('sort', value === 'newest' ? null : value),
+    [updateRouteParam],
+  );
+  const setViewMode = useCallback(
+    (value: ViewMode) => updateRouteParam('view', value === 'grid' ? null : value),
+    [updateRouteParam],
+  );
+  const setSelectMode = useCallback(
+    (value: boolean | ((current: boolean) => boolean)) => {
+      const next = typeof value === 'function' ? value(selectMode) : value;
+      updateRouteParam('select', next ? '1' : null);
+    },
+    [selectMode, updateRouteParam],
+  );
   
   // Share drawer state — the open panel and the media picker are real routes so
   // a refresh, back button, or deep link always lands in the same place.
@@ -109,15 +186,8 @@ function VaultInteriorContent({
   
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [isDraggingGlobal, setIsDraggingGlobal] = useState(false);
-  const navigate = useNavigate();
-  const location = useLocation();
   const { showToast } = useToast();
 
-  const vaultBase = `/vault/${vaultId}`;
-  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
-  const mediaId = normalizedPath.startsWith(`${vaultBase}/m/`)
-    ? normalizedPath.slice(`${vaultBase}/m/`.length).split('/')[0]
-    : undefined;
   const sharePath = `${vaultBase}/share`;
   const shareSelectPath = `${vaultBase}/share/select`;
   const settingsPath = `${vaultBase}/settings`;
@@ -136,8 +206,9 @@ function VaultInteriorContent({
   const filteredMedia = useMemo(() => {
     let items = [...vault.media];
 
-    if (activeFolder === 'unfiled') items = items.filter((m) => !m.folderId);
-    else if (activeFolder !== 'all') items = items.filter((m) => m.folderId === activeFolder);
+    items = items.filter((media) =>
+      currentFolderId === 'all' ? !media.folderId : media.folderId === currentFolderId,
+    );
     switch (filter) {
       case 'images': items = items.filter(isImageMedia); break;
       case 'videos': items = items.filter(isVideoMedia); break;
@@ -152,33 +223,92 @@ function VaultInteriorContent({
       case 'size': items.sort((a, b) => parseFloat(b.size) - parseFloat(a.size)); break;
     }
     return items;
-  }, [vault.media, filter, sort, activeFolder]);
+  }, [vault.media, filter, sort, currentFolderId]);
+  const previewIndex = mediaId
+    ? filteredMedia.findIndex((item) => item.id === mediaId)
+    : null;
+  const childFolders = useMemo(
+    () =>
+      (vault.folders || []).filter(
+        (folder) => (folder.parentFolderId || null) === (currentFolderId === 'all' ? null : currentFolderId),
+      ),
+    [vault.folders, currentFolderId],
+  );
+  const folderBreadcrumbs = useMemo(() => {
+    const foldersById = new Map((vault.folders || []).map((folder) => [folder.folderId, folder]));
+    const crumbs = [];
+    let folder = currentFolderId === 'all' ? null : foldersById.get(currentFolderId);
+    while (folder) {
+      crumbs.unshift(folder);
+      folder = folder.parentFolderId ? foldersById.get(folder.parentFolderId) : null;
+    }
+    return crumbs;
+  }, [vault.folders, currentFolderId]);
+
+  useEffect(() => {
+    if (routedFolderId && currentFolderId === 'all') {
+      navigate({ pathname: vaultBase, search: location.search }, { replace: true });
+    }
+  }, [currentFolderId, location.search, navigate, routedFolderId, vaultBase]);
 
   // Sync preview index with mediaId in URL
   useEffect(() => {
-    if (mediaId) {
-      const idx = filteredMedia.findIndex(m => m.id === mediaId);
-      if (idx !== -1) {
-        setPreviewIndex(idx);
-      } else {
-        // If not found in filtered list, try finding in all media
-        const allIdx = vault.media.findIndex(m => m.id === mediaId);
-        if (allIdx !== -1) {
-          // Reset filters to show the item
-          setFilter('all');
-          setPreviewIndex(allIdx);
-        }
-      }
-    } else {
-      setPreviewIndex(null);
+    if (!mediaId) return;
+    const media = vault.media.find((item) => item.id === mediaId);
+    if (!media) {
+      const galleryPath =
+        currentFolderId === 'all'
+          ? vaultBase
+          : `${vaultBase}/folder/${encodeURIComponent(currentFolderId)}`;
+      navigate({ pathname: galleryPath, search: location.search }, { replace: true });
+      return;
     }
-  }, [mediaId, filteredMedia, vault.media]);
+
+    const mediaFolderId =
+      media.folderId && (vault.folders || []).some((folder) => folder.folderId === media.folderId)
+        ? media.folderId
+        : null;
+    const routeFolderId = currentFolderId === 'all' ? null : currentFolderId;
+    if (mediaFolderId !== routeFolderId) {
+      const galleryPath = mediaFolderId
+        ? `${vaultBase}/folder/${encodeURIComponent(mediaFolderId)}`
+        : vaultBase;
+      navigate(
+        { pathname: `${galleryPath}/m/${mediaId}`, search: location.search },
+        { replace: true },
+      );
+      return;
+    }
+    if (previewIndex === -1 && filter !== 'all') setFilter('all');
+  }, [
+    currentFolderId,
+    filter,
+    filteredMedia,
+    location.search,
+    mediaId,
+    navigate,
+    previewIndex,
+    setFilter,
+    vault.folders,
+    vault.media,
+    vaultBase,
+  ]);
 
   const updatePreviewUrl = (idx: number | null) => {
     if (idx !== null && filteredMedia[idx]) {
-      navigate(`/vault/${vaultId}/m/${filteredMedia[idx].id}`);
+      const currentPath = folderPagePath(currentFolderId === 'all' ? null : currentFolderId);
+      navigate({
+        pathname:
+          currentFolderId === 'all'
+            ? `${vaultBase}/m/${filteredMedia[idx].id}`
+            : `${currentPath}/m/${filteredMedia[idx].id}`,
+        search: location.search,
+      });
     } else {
-      navigate(`/vault/${vaultId}`);
+      navigate({
+        pathname: folderPagePath(currentFolderId === 'all' ? null : currentFolderId),
+        search: location.search,
+      });
     }
   };
 
@@ -241,7 +371,40 @@ function VaultInteriorContent({
     } catch (error) {
       showToast('error', error instanceof Error ? error.message : 'Could not move media');
     }
-  }, [moveMediaToFolder, setSelected, showToast]);
+  }, [moveMediaToFolder, setSelected, setSelectMode, showToast]);
+
+  const renameGalleryFolder = async (folderId: string, name: string) => {
+    try {
+      await renameFolder(folderId, name);
+      showToast('success', 'Folder renamed');
+      return true;
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Could not rename folder');
+      return false;
+    }
+  };
+
+  const moveGalleryFolder = async (folderId: string, parentFolderId: string | null) => {
+    try {
+      await moveFolder(folderId, parentFolderId);
+      showToast('success', 'Folder moved');
+      return true;
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Could not move folder');
+      return false;
+    }
+  };
+
+  const deleteGalleryFolder = async (folderId: string) => {
+    try {
+      await deleteFolder(folderId);
+      showToast('success', 'Folder deleted; its media was moved to Trash');
+      return true;
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Could not delete folder');
+      return false;
+    }
+  };
 
   const openVaultAsAdmin = useCallback(async () => {
     setMenuOpen(false);
@@ -367,7 +530,7 @@ function VaultInteriorContent({
 
     setCreatingFolder(true);
     try {
-      await createFolder(name);
+      await createFolder(name, currentFolderId === 'all' ? null : currentFolderId);
       setNewFolderName('');
       setCreateFolderOpen(false);
       showToast('success', `Folder "${name}" created`);
@@ -376,14 +539,14 @@ function VaultInteriorContent({
     } finally {
       setCreatingFolder(false);
     }
-  }, [createFolder, creatingFolder, newFolderName, showToast]);
+  }, [currentFolderId, createFolder, creatingFolder, newFolderName, showToast]);
 
   const deleteMedia = useCallback(async (ids: string[]) => {
     await onRemoveMedia(ids);
     setSelected(new Set());
     setSelectMode(false);
     showToast('success', `${ids.length} item(s) moved to Trash`);
-  }, [onRemoveMedia, setSelected, showToast]);
+  }, [onRemoveMedia, setSelected, setSelectMode, showToast]);
 
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
 
@@ -426,17 +589,17 @@ function VaultInteriorContent({
       if (next.size === 0) setSelectMode(false);
       return next;
     });
-  }, [setSelected]);
+  }, [setSelected, setSelectMode]);
 
   const startSelection = useCallback((id: string) => {
     setSelectMode(true);
     setSelected(new Set([id]));
-  }, [setSelected]);
+  }, [setSelected, setSelectMode]);
 
   const rangeSelect = useCallback((ids: string[]) => {
     setSelectMode(true);
     setSelected(new Set(ids));
-  }, [setSelected]);
+  }, [setSelected, setSelectMode]);
 
   const addToSelection = useCallback((id: string) => {
     setSelected(prev => {
@@ -450,7 +613,7 @@ function VaultInteriorContent({
   const selectAll = useCallback(() => {
     setSelectMode(true);
     setSelected(new Set(filteredMedia.map((item) => item.id)));
-  }, [filteredMedia, setSelected]);
+  }, [filteredMedia, setSelected, setSelectMode]);
 
   const deselectAll = useCallback(() => {
     setSelected(new Set());
@@ -459,7 +622,7 @@ function VaultInteriorContent({
   const exitSelectionMode = useCallback(() => {
     setSelectMode(false);
     setSelected(new Set());
-  }, [setSelected]);
+  }, [setSelected, setSelectMode]);
 
   // Desktop selection shortcuts: Ctrl/Cmd+A selects everything currently
   // filtered; Escape leaves selection mode.
@@ -475,7 +638,7 @@ function VaultInteriorContent({
         exitSelectionMode();
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && !previewIndex && !uploadView && !shareDrawerOpen && !shareSelectRoute && !menuOpen) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && previewIndex === null && !uploadView && !shareDrawerOpen && !shareSelectRoute && !menuOpen) {
         e.preventDefault();
         selectAll();
       }
@@ -510,7 +673,7 @@ function VaultInteriorContent({
           vaultId={vaultId}
           initialFiles={droppedFiles}
           folders={vault.folders}
-          initialFolderId={activeFolder === 'all' || activeFolder === 'unfiled' ? null : activeFolder}
+          initialFolderId={currentFolderId === 'all' ? null : currentFolderId}
           onClose={() => { setUploadView(false); setDroppedFiles([]); }}
           onUpload={handleUpload}
         />
@@ -521,7 +684,7 @@ function VaultInteriorContent({
       <UploadView
         initialFiles={droppedFiles}
         folders={vault.folders}
-        initialFolderId={activeFolder === 'all' || activeFolder === 'unfiled' ? null : activeFolder}
+        initialFolderId={currentFolderId === 'all' ? null : currentFolderId}
         onClose={() => { setUploadView(false); setDroppedFiles([]); }}
         onUpload={handleUpload}
       />
@@ -570,7 +733,7 @@ function VaultInteriorContent({
     />;
   }
 
-  if (previewIndex !== null && filteredMedia[previewIndex]) {
+  if (previewIndex !== null && previewIndex >= 0 && filteredMedia[previewIndex]) {
     return (
       <MediaPreview
         item={filteredMedia[previewIndex]}
@@ -664,20 +827,42 @@ function VaultInteriorContent({
       />
 
       <div className="flex min-w-0 items-center gap-2 border-b border-vault-border px-page py-2">
-        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto no-scrollbar" role="tablist" aria-label="Folders">
-          <FolderChip active={activeFolder === 'all'} label="All" dropFolderId={null} onClick={() => setActiveFolder('all')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
-          <FolderChip active={activeFolder === 'unfiled'} label="Unfiled" dropFolderId={null} onClick={() => setActiveFolder('unfiled')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
-          {vault.folders?.map((folder) => (
-            <FolderChip
-              key={folder.folderId}
-              active={activeFolder === folder.folderId}
-              label={folder.name}
-              dropFolderId={folder.folderId}
-              onClick={() => setActiveFolder(folder.folderId)}
-              onDropIds={(ids) => void moveItemsToFolder(ids, folder.folderId)}
-            />
+        <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Folder location">
+          <button
+            type="button"
+            data-folder-drop-target=""
+            aria-current={currentFolderId === 'all' ? 'page' : undefined}
+            onClick={() => navigate({ pathname: vaultBase, search: location.search })}
+            className={`min-h-9 flex-shrink-0 px-2 text-xs ${
+              currentFolderId === 'all' ? 'text-vault-text' : 'text-vault-muted hover:text-vault-text'
+            }`}
+          >
+            Root
+          </button>
+          {folderBreadcrumbs.map((folder, index) => (
+            <span className="flex flex-shrink-0 items-center gap-1" key={folder.folderId}>
+              <ChevronRight size={13} className="text-vault-muted" aria-hidden />
+              <button
+                type="button"
+                data-folder-drop-target={folder.folderId}
+                aria-current={index === folderBreadcrumbs.length - 1 ? 'page' : undefined}
+                onClick={() =>
+                  navigate({
+                    pathname: folderPagePath(folder.folderId),
+                    search: location.search,
+                  })
+                }
+                className={`min-h-9 max-w-36 truncate px-1 text-xs ${
+                  index === folderBreadcrumbs.length - 1
+                    ? 'font-medium text-vault-text'
+                    : 'text-vault-muted hover:text-vault-text'
+                }`}
+              >
+                {folder.name}
+              </button>
+            </span>
           ))}
-        </div>
+        </nav>
         <button
           type="button"
           onClick={() => setCreateFolderOpen(true)}
@@ -732,25 +917,62 @@ function VaultInteriorContent({
             </button>
           </div>
         )}
-        <MediaGrid
-          items={filteredMedia}
-          viewMode={viewMode}
-          sharedIds={sharedIds}
-          shareMode={shareMode}
-          shareSelection={shareSelection}
-          showShareCheckboxes={shareSelectRoute}
-          onToggleShareItem={toggleShareItem}
-          selectMode={selectMode && !shareSelectRoute}
-          selected={selected}
-          onToggleSelectItem={toggleSelectItem}
-          onStartSelection={startSelection}
-          onRangeSelect={rangeSelect}
-          onAddToSelection={addToSelection}
-          onPreview={updatePreviewUrl}
-          onToggleStar={toggleStar}
-          onUpload={() => setUploadView(true)}
-          onDropToFolder={(folderId, ids) => { void moveItemsToFolder(ids, folderId); }}
-        />
+        {childFolders.length > 0 && (
+          <div
+            className={`grid gap-2 px-page pt-4 ${
+              viewMode === 'grid' ? 'grid-cols-2' : 'grid-cols-1'
+            }`}
+            aria-label="Folders"
+          >
+            {childFolders.map((folder) => {
+              const folders = vault.folders || [];
+              const descendantIds = getFolderDescendantIds(folder.folderId, folders);
+              return (
+                <FolderTile
+                  key={folder.folderId}
+                  folder={folder}
+                  folders={folders}
+                  mediaCount={
+                    vault.media.filter(
+                      (item) => !item.trashedAt && descendantIds.has(item.folderId || ''),
+                    ).length
+                  }
+                  onOpen={() =>
+                    navigate({
+                      pathname: folderPagePath(folder.folderId),
+                      search: location.search,
+                    })
+                  }
+                  onDropIds={(ids) => void moveItemsToFolder(ids, folder.folderId)}
+                  onRename={renameGalleryFolder}
+                  onMove={moveGalleryFolder}
+                  onDelete={deleteGalleryFolder}
+                />
+              );
+            })}
+          </div>
+        )}
+        {filteredMedia.length > 0 || childFolders.length === 0 ? (
+          <MediaGrid
+            items={filteredMedia}
+            viewMode={viewMode}
+            sharedIds={sharedIds}
+            shareMode={shareMode}
+            shareSelection={shareSelection}
+            showShareCheckboxes={shareSelectRoute}
+            onToggleShareItem={toggleShareItem}
+            selectMode={selectMode && !shareSelectRoute}
+            selected={selected}
+            onToggleSelectItem={toggleSelectItem}
+            onStartSelection={startSelection}
+            onRangeSelect={rangeSelect}
+            onAddToSelection={addToSelection}
+            onPreview={updatePreviewUrl}
+            onToggleStar={toggleStar}
+            onUpload={() => setUploadView(true)}
+            onDropToFolder={(folderId, ids) => { void moveItemsToFolder(ids, folderId); }}
+          />
+        ) : null}
       </div>
 
       {isMobile && (
@@ -870,26 +1092,53 @@ function readDroppedMediaIds(event: React.DragEvent): string[] {
   return raw.split(',').map((id) => id.trim()).filter(Boolean);
 }
 
-function FolderChip({
-  label,
-  active,
-  dropFolderId,
-  onClick,
+function FolderTile({
+  folder,
+  folders,
+  mediaCount,
+  onOpen,
   onDropIds,
+  onRename,
+  onMove,
+  onDelete,
 }: {
-  label: string;
-  active: boolean;
-  dropFolderId: string | null;
-  onClick: () => void;
+  folder: NonNullable<Vault['folders']>[number];
+  folders: NonNullable<Vault['folders']>;
+  mediaCount: number;
+  onOpen: () => void;
   onDropIds: (ids: string[]) => void;
+  onRename: (folderId: string, name: string) => Promise<boolean>;
+  onMove: (folderId: string, parentFolderId: string | null) => Promise<boolean>;
+  onDelete: (folderId: string) => Promise<boolean>;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [action, setAction] = useState<'rename' | 'move' | null>(null);
+  const [name, setName] = useState(folder.name);
+  const [parentFolderId, setParentFolderId] = useState(folder.parentFolderId || '');
+  const [busy, setBusy] = useState(false);
+  const folderPath = getFolderPath(folder, folders);
+  const descendantIds = getFolderDescendantIds(folder.folderId, folders);
+
+  const submitAction = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const succeeded =
+        action === 'rename'
+          ? await onRename(folder.folderId, name.trim())
+          : await onMove(folder.folderId, parentFolderId || null);
+      if (succeeded) {
+        setAction(null);
+        setMenuOpen(false);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      data-folder-drop-target={dropFolderId ?? ''}
-      onClick={onClick}
+    <div
+      data-folder-drop-target={folder.folderId}
       onDragOver={(event) => {
         event.preventDefault();
         event.dataTransfer.dropEffect = 'move';
@@ -900,13 +1149,128 @@ function FolderChip({
         const ids = readDroppedMediaIds(event);
         if (ids.length > 0) onDropIds(ids);
       }}
-      className={`min-h-9 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors ${
-        active
-          ? 'border border-white/20 bg-black/45 text-vault-text shadow-inner backdrop-blur-md'
-          : 'border border-transparent bg-vault-elevated text-vault-muted hover:text-vault-text'
-      }`}
+      className="relative flex min-h-14 min-w-0 flex-wrap items-center gap-2 border border-vault-border bg-vault-surface px-3 text-left"
     >
-      {label}
-    </button>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-left"
+      >
+        <Folder size={18} className="flex-shrink-0 text-vault-muted" />
+        <span className="truncate text-xs font-medium text-vault-text">{folder.name}</span>
+        <ChevronRight size={14} className="ml-auto flex-shrink-0 text-vault-muted" />
+      </button>
+      <button
+        type="button"
+        aria-label={`Folder actions for ${folderPath}`}
+        aria-expanded={menuOpen}
+        onClick={(event) => {
+          event.stopPropagation();
+          setMenuOpen((current) => !current);
+          setAction(null);
+        }}
+        className="flex h-10 w-10 flex-shrink-0 items-center justify-center text-vault-muted hover:bg-vault-elevated hover:text-vault-text"
+      >
+        <MoreVertical size={17} />
+      </button>
+      {menuOpen && !action && (
+        <div
+          role="menu"
+          aria-label={`Actions for ${folderPath}`}
+          className="absolute right-2 top-12 z-30 min-w-36 border border-vault-border bg-vault-surface p-1 shadow-xl"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setName(folder.name);
+              setAction('rename');
+            }}
+            className="block min-h-10 w-full px-3 text-left text-xs text-vault-text hover:bg-vault-elevated"
+          >
+            Rename
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setParentFolderId(folder.parentFolderId || '');
+              setAction('move');
+            }}
+            className="block min-h-10 w-full px-3 text-left text-xs text-vault-text hover:bg-vault-elevated"
+          >
+            Move to…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={async () => {
+              const confirmed = window.confirm(
+                `Delete “${folder.name}” and its nested folders? ${mediaCount} active media item(s) will be moved to Trash.`,
+              );
+              if (!confirmed) return;
+              setBusy(true);
+              const succeeded = await onDelete(folder.folderId);
+              setBusy(false);
+              if (succeeded) setMenuOpen(false);
+            }}
+            disabled={busy}
+            className="block min-h-10 w-full px-3 text-left text-xs text-vault-danger hover:bg-vault-danger/10 disabled:opacity-40"
+          >
+            {busy ? 'Working…' : 'Delete folder'}
+          </button>
+        </div>
+      )}
+      {menuOpen && action && (
+        <form
+          onSubmit={(event) => void submitAction(event)}
+          className="flex w-full flex-wrap items-center gap-2 border-t border-vault-border py-2"
+        >
+          {action === 'rename' ? (
+            <input
+              autoFocus
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              aria-label={`Rename ${folderPath}`}
+              className="min-h-10 min-w-0 flex-1 border border-vault-border bg-vault-elevated px-2 text-xs text-vault-text"
+            />
+          ) : (
+            <select
+              value={parentFolderId}
+              onChange={(event) => setParentFolderId(event.target.value)}
+              aria-label={`Move ${folderPath} into`}
+              className="min-h-10 min-w-0 flex-1 border border-vault-border bg-vault-elevated px-2 text-xs text-vault-text"
+            >
+              <option value="">Vault root</option>
+              {folders
+                .filter((candidate) => !descendantIds.has(candidate.folderId))
+                .sort((left, right) =>
+                  getFolderPath(left, folders).localeCompare(getFolderPath(right, folders)),
+                )
+                .map((candidate) => (
+                  <option key={candidate.folderId} value={candidate.folderId}>
+                    {getFolderPath(candidate, folders)}
+                  </option>
+                ))}
+            </select>
+          )}
+          <button
+            type="submit"
+            disabled={busy || (action === 'rename' && !name.trim())}
+            className="min-h-10 px-2 text-xs font-medium text-vault-text hover:bg-vault-elevated disabled:opacity-40"
+          >
+            {busy ? 'Saving…' : action === 'rename' ? 'Save' : 'Move'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setAction(null)}
+            className="min-h-10 px-2 text-xs text-vault-muted hover:bg-vault-elevated disabled:opacity-40"
+          >
+            Cancel
+          </button>
+        </form>
+      )}
+    </div>
   );
 }

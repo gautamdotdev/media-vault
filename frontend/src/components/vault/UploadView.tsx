@@ -4,7 +4,7 @@ import heic2any from 'heic2any';
 import type { UploadStage, UploadProgress } from '@/lib/upload/uploadEngine';
 import { useOriginalQualityPreference } from '@/lib/upload/uploadPreferences';
 import { UploadQualityToggle } from './UploadQualityToggle';
-import type { VaultFolder } from './types';
+import { getFolderPath, type VaultFolder } from './types';
 
 type FileUploadState = 'idle' | 'queued' | 'preparing' | 'uploading' | 'saving' | 'done' | 'error';
 
@@ -214,9 +214,15 @@ export function UploadView({ onClose, onUpload, initialFiles = [], folders = [],
                   aria-label="Upload folder"
                 >
                   <option value="">Vault root</option>
-                  {folders.map((folder) => (
-                    <option key={folder.folderId} value={folder.folderId}>{folder.name}</option>
-                  ))}
+                  {[...folders]
+                    .sort((left, right) =>
+                      getFolderPath(left, folders).localeCompare(getFolderPath(right, folders)),
+                    )
+                    .map((folder) => (
+                    <option key={folder.folderId} value={folder.folderId}>
+                      {getFolderPath(folder, folders)}
+                    </option>
+                    ))}
                 </select>
               </label>
             )}

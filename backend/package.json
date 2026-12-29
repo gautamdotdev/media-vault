@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "node --watch index.js",
     "start": "node index.js",
+    "docker:build": "docker build -t makwanagautam/media-vault-server:latest . && docker push makwanagautam/media-vault-server:latest",
     "repair:assets": "node scripts/repairDuplicateFolderAssets.js",
     "admin:vaults": "node scripts/seedAdminVaults.js",
     "admin:vaults:list": "node scripts/seedAdminVaults.js --list"

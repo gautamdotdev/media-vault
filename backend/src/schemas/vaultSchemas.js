@@ -44,7 +44,17 @@ export const updateVaultSchema = z.object({
 
 export const folderNameSchema = z.object({
   name: z.string().trim().min(1).max(120),
+  parentFolderId: z.string().min(1).max(100).nullable().optional(),
 });
+
+export const folderUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    parentFolderId: z.string().min(1).max(100).nullable().optional(),
+  })
+  .refine((value) => value.name !== undefined || value.parentFolderId !== undefined, {
+    message: "Folder name or parent folder is required",
+  });
 
 export const folderParams = z.object({
   vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),

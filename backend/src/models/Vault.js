@@ -48,6 +48,7 @@ const folderSchema = new mongoose.Schema(
   {
     folderId: { type: String, required: true },
     name: { type: String, required: true, trim: true, maxlength: 120 },
+    parentFolderId: { type: String, default: null, index: true },
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },
   },

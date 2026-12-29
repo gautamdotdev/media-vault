@@ -765,11 +765,19 @@ export const createFolder = asyncHandler(async (req, res) => {
   const vault = await findActiveVault(req.params.vaultId);
   if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
   const name = String(req.body?.name || "").trim();
+  const parentFolderId = req.body?.parentFolderId || null;
   if (!name) throw new AppError("Folder name is required", 400, "VALIDATION_ERROR");
-  if (vault.folders.some((folder) => folder.name.toLowerCase() === name.toLowerCase())) {
+  if (parentFolderId && !vault.folders.some((folder) => folder.folderId === parentFolderId)) {
+    throw new AppError("Parent folder not found", 404, "FOLDER_NOT_FOUND");
+  }
+  if (vault.folders.some(
+    (folder) =>
+      (folder.parentFolderId || null) === parentFolderId &&
+      folder.name.toLowerCase() === name.toLowerCase(),
+  )) {
     throw new AppError("A folder with that name already exists", 409, "DUPLICATE_FOLDER");
   }
-  vault.folders.push({ folderId: `fld_${nanoid(10)}`, name });
+  vault.folders.push({ folderId: `fld_${nanoid(10)}`, name, parentFolderId });
   await vault.save();
   await recordActivity(req, {
     vaultId: vault.vaultId,
@@ -790,23 +798,54 @@ export const updateFolder = asyncHandler(async (req, res) => {
   if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
   const folder = vault.folders.find((item) => item.folderId === req.params.folderId);
   if (!folder) throw new AppError("Folder not found", 404, "FOLDER_NOT_FOUND");
-  const name = String(req.body?.name || "").trim();
-  if (!name) throw new AppError("Folder name is required", 400, "VALIDATION_ERROR");
+  const name = req.body.name === undefined ? folder.name : req.body.name;
+  const parentFolderId =
+    req.body.parentFolderId === undefined
+      ? folder.parentFolderId || null
+      : req.body.parentFolderId || null;
+  if (
+    parentFolderId &&
+    !vault.folders.some((item) => item.folderId === parentFolderId)
+  ) {
+    throw new AppError("Parent folder not found", 404, "FOLDER_NOT_FOUND");
+  }
+  if (parentFolderId === folder.folderId) {
+    throw new AppError("A folder cannot be moved inside itself", 400, "INVALID_FOLDER_PARENT");
+  }
+  if (parentFolderId) {
+    const descendants = new Set([folder.folderId]);
+    let foundNewDescendant = true;
+    while (foundNewDescendant) {
+      foundNewDescendant = false;
+      for (const item of vault.folders) {
+        if (item.parentFolderId && descendants.has(item.parentFolderId) && !descendants.has(item.folderId)) {
+          descendants.add(item.folderId);
+          foundNewDescendant = true;
+        }
+      }
+    }
+    if (descendants.has(parentFolderId)) {
+      throw new AppError("A folder cannot be moved inside one of its subfolders", 400, "INVALID_FOLDER_PARENT");
+    }
+  }
   if (
     vault.folders.some(
       (item) =>
-        item.folderId !== folder.folderId && item.name.toLowerCase() === name.toLowerCase(),
+        item.folderId !== folder.folderId &&
+        (item.parentFolderId || null) === parentFolderId &&
+        item.name.toLowerCase() === name.toLowerCase(),
     )
   ) {
     throw new AppError("A folder with that name already exists", 409, "DUPLICATE_FOLDER");
   }
   folder.name = name;
+  folder.parentFolderId = parentFolderId;
   folder.updatedAt = new Date();
   await vault.save();
   res.json({ success: true, vault: normalizeVault(vault) });
 });
 
-// @desc    Delete a folder (media returns to root)
+// @desc    Delete a folder subtree and move its active media to Trash
 // @route   DELETE /api/vaults/:vaultId/folders/:folderId
 export const deleteFolder = asyncHandler(async (req, res) => {
   const vault = await findActiveVault(req.params.vaultId);
@@ -814,16 +853,41 @@ export const deleteFolder = asyncHandler(async (req, res) => {
   const folderId = req.params.folderId;
   const exists = vault.folders.some((item) => item.folderId === folderId);
   if (!exists) throw new AppError("Folder not found", 404, "FOLDER_NOT_FOUND");
-  vault.folders = vault.folders.filter((item) => item.folderId !== folderId);
-  for (const media of vault.media) {
-    if (media.folderId === folderId) media.folderId = null;
+  const folder = vault.folders.find((item) => item.folderId === folderId);
+  const parentFolderId = folder?.parentFolderId || null;
+  const folderIds = new Set([folderId]);
+  let foundNewDescendant = true;
+  while (foundNewDescendant) {
+    foundNewDescendant = false;
+    for (const child of vault.folders) {
+      if (child.parentFolderId && folderIds.has(child.parentFolderId) && !folderIds.has(child.folderId)) {
+        folderIds.add(child.folderId);
+        foundNewDescendant = true;
+      }
+    }
+  }
+  const mediaIds = vault.media
+    .filter((media) => !media.trashedAt && folderIds.has(media.folderId))
+    .map((media) => media._id.toString());
+  if (mediaIds.length) {
+    await trashMedia({ vault, ids: mediaIds, via: "folder_delete", req });
   }
   await UploadJob.updateMany(
-    { vaultId: vault.vaultId, folderId, status: { $nin: ["completed", "cancelled", "expired"] } },
-    { $set: { folderId: null } },
+    {
+      vaultId: vault.vaultId,
+      folderId: { $in: [...folderIds] },
+      status: { $nin: ["completed", "cancelled", "expired"] },
+    },
+    { $set: { folderId: parentFolderId } },
   );
+  vault.folders = vault.folders.filter((item) => !folderIds.has(item.folderId));
   await vault.save();
-  res.json({ success: true, vault: normalizeVault(vault) });
+  res.json({
+    success: true,
+    vault: normalizeVault(vault),
+    trashedCount: mediaIds.length,
+    deletedFolderCount: folderIds.size,
+  });
 });
 
 // @desc    Move media items into a folder (or root with folderId null)

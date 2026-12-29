@@ -19,6 +19,7 @@ import { internalRoutes } from "./routes/internalRoutes.js";
 import { dbMiddleware } from "./middleware/dbMiddleware.js";
 import { errorMiddleware } from "./middleware/errorMiddleware.js";
 import { generalLimiter } from "./middleware/rateLimiters.js";
+import { getStorageSettingsDoc } from "./services/storageRouter.js";
 import { getConfigProblems, isConfigValid } from "./config/config.js";
 import mongoose from "mongoose";
 
@@ -139,6 +140,19 @@ app.get(["/health", "/api/health"], (_req, res) => {
 // API Routes - mount in order: literal routes before wildcard :vaultId
 app.use("/api", generalLimiter);
 app.use("/api", dbMiddleware);
+app.get("/api/runtime-config", async (_req, res, next) => {
+  try {
+    const settings = await getStorageSettingsDoc();
+    res.set("Cache-Control", "no-store");
+    res.json({
+      success: true,
+      primaryServerUrl: settings.primaryServerUrl || null,
+      secondaryServerUrl: settings.secondaryServerUrl || null,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 
 // Public share routes (no auth needed)
 const publicRouter = express.Router();

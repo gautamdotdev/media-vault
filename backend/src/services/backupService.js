@@ -87,6 +87,7 @@ export async function createBackup({ note = "", createdBy = null } = {}) {
         folders: (vault.folders || []).map((folder) => ({
           folderId: folder.folderId,
           name: folder.name,
+          parentFolderId: folder.parentFolderId || null,
           createdAt: folder.createdAt || null,
           updatedAt: folder.updatedAt || null,
         })),
@@ -139,6 +140,9 @@ export async function createBackup({ note = "", createdBy = null } = {}) {
         strategy: settings.strategy,
         fillThresholdPct: settings.fillThresholdPct,
         defaultAcceptingUploads: settings.defaultAcceptingUploads,
+        primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
+        primaryServerUrl: settings.primaryServerUrl || null,
+        secondaryServerUrl: settings.secondaryServerUrl || null,
         replicationEnabled: Boolean(settings.replicationEnabled),
         replicationCopies: settings.replicationCopies || 2,
         replicationTargetKeys: settings.replicationTargetKeys || [],

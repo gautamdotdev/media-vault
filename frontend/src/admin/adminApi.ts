@@ -6,7 +6,7 @@ import type {
   UploadJob,
 } from "@/lib/api";
 import type { Vault } from "@/components/vault/types";
-import { apiUrl } from "@/lib/api";
+import { fetchApi } from "@/lib/api";
 import { getDeviceHeaders } from "@/lib/deviceInfo";
 import { authHeaders } from "@/lib/session";
 import {
@@ -96,6 +96,8 @@ export interface AdminStorageSettings {
   fillThresholdPct: number;
   defaultAcceptingUploads: boolean;
   primaryStorageAccountKey: string | null;
+  primaryServerUrl: string | null;
+  secondaryServerUrl: string | null;
   roundRobinCursor?: number;
   replicationEnabled: boolean;
   replicationCopies: number;
@@ -457,7 +459,7 @@ async function adminRequest<T>(
 
   let response: Response;
   try {
-    response = await fetch(apiUrl(path), {
+    response = await fetchApi(path, {
       ...init,
       headers,
       cache: "no-store",
@@ -648,7 +650,12 @@ export const adminApi = {
     input: Partial<
       Pick<
         AdminStorageSettings,
-        "strategy" | "fillThresholdPct" | "defaultAcceptingUploads" | "primaryStorageAccountKey"
+        | "strategy"
+        | "fillThresholdPct"
+        | "defaultAcceptingUploads"
+        | "primaryStorageAccountKey"
+        | "primaryServerUrl"
+        | "secondaryServerUrl"
       >
     >,
   ): Promise<AdminStorageSettings> {

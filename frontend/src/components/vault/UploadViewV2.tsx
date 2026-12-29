@@ -17,7 +17,7 @@ import { useOriginalQualityPreference } from "@/lib/upload/uploadPreferences";
 import { useUploadV2Store, type UploadV2Item } from "@/lib/upload/v2/uploadV2Store";
 import { cancelUploadV2Job } from "@/lib/upload/v2/uploadV2Engine";
 import { UploadQualityToggle } from "./UploadQualityToggle";
-import type { VaultFolder } from "./types";
+import { getFolderPath, type VaultFolder } from "./types";
 
 export type UploadV2ResultSummary = {
   failed: number;
@@ -352,9 +352,15 @@ export function UploadViewV2({
                   aria-label="Upload folder"
                 >
                   <option value="">Vault root</option>
-                  {folders.map((folder) => (
-                    <option key={folder.folderId} value={folder.folderId}>{folder.name}</option>
-                  ))}
+                  {[...folders]
+                    .sort((left, right) =>
+                      getFolderPath(left, folders).localeCompare(getFolderPath(right, folders)),
+                    )
+                    .map((folder) => (
+                    <option key={folder.folderId} value={folder.folderId}>
+                      {getFolderPath(folder, folders)}
+                    </option>
+                    ))}
                 </select>
               </label>
             )}

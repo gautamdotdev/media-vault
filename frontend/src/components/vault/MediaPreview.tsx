@@ -7,6 +7,7 @@ import {
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import { absoluteMediaUrl, imageUrl } from './mediaUrls';
 import type { MediaItem } from './types';
+import { getApiBase } from '@/lib/api';
 
 interface MediaPreviewProps {
   item: MediaItem;
@@ -148,8 +149,7 @@ function VaultVideoPreview({ media }: { media: MediaItem }) {
   }, []);
 
   const isAbsolute = (media.url || "").startsWith('http') || (media.url || "").startsWith('blob:');
-  const apiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
-  const fullUrl = isAbsolute ? (media.url || "") : `${apiBase}${media.url || ""}`;
+  const fullUrl = isAbsolute ? (media.url || "") : `${getApiBase()}${media.url || ""}`;
 
   return (
     <div 

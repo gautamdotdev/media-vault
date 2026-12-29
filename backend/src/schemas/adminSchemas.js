@@ -85,6 +85,22 @@ export const adminStorageSettingsSchema = z.object({
   fillThresholdPct: z.coerce.number().int().min(1).max(100).optional(),
   defaultAcceptingUploads: z.boolean().optional(),
   primaryStorageAccountKey: z.string().regex(accountKeyPattern).nullable().optional(),
+  primaryServerUrl: z
+    .string()
+    .trim()
+    .url()
+    .refine((value) => /^https?:\/\//i.test(value), "Must be an HTTP(S) URL")
+    .max(500)
+    .nullable()
+    .optional(),
+  secondaryServerUrl: z
+    .string()
+    .trim()
+    .url()
+    .refine((value) => /^https?:\/\//i.test(value), "Must be an HTTP(S) URL")
+    .max(500)
+    .nullable()
+    .optional(),
   replicationEnabled: z.boolean().optional(),
   replicationCopies: z.coerce.number().int().min(1).max(5).optional(),
   replicationTargetKeys: z.array(z.string().regex(accountKeyPattern)).max(50).optional(),

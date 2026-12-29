@@ -7,7 +7,7 @@
  * format negotiation instead of the browser.
  */
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+import { getApiBase } from '@/lib/api';
 const CLOUDINARY_UPLOAD =
   /^(https?:\/\/res\.cloudinary\.com\/[^/]+\/(?:image|video)\/upload\/)(.+)$/i;
 
@@ -15,7 +15,7 @@ export function absoluteMediaUrl(url: string): string {
   if (!url) return '';
   return url.startsWith('http') || url.startsWith('blob:') || url.startsWith('data:')
     ? url
-    : `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+    : `${getApiBase()}${url.startsWith('/') ? '' : '/'}${url}`;
 }
 
 /** Signed/authenticated URLs must stay untouched: adding transforms breaks the signature. */
