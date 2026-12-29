@@ -879,7 +879,7 @@ export const listJobs = asyncHandler(async (req, res) => {
 });
 
 export const cancelUploadJob = asyncHandler(async (req, res) => {
-  const job = await UploadJob.findById(req.params.jobId);
+  const job = await UploadJob.findOne({ jobId: req.params.jobId });
   if (!job) throw new AppError("Upload job not found", 404, "JOB_NOT_FOUND");
   const serialized = await cancelJob(job.jobId, job.vaultId);
   await recordAdminAudit(req, {
