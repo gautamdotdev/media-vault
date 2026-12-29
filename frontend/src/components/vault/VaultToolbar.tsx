@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import {
   ArrowLeft, Search, Upload, X, Grid3X3, List,
   CheckSquare, MoreHorizontal, RefreshCw, Share2, Settings,
-  Sun, Moon, Shield, Star, Trash2, CheckCheck,
+  Sun, Moon, Shield, Star, Trash2, CheckCheck, HardDrive,
 } from 'lucide-react';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -33,6 +33,7 @@ interface VaultToolbarProps {
   theme: string;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  onOpenAsAdmin: () => void;
 
   filter: FilterOption;
   onFilterChange: (filter: FilterOption) => void;
@@ -49,6 +50,9 @@ interface VaultToolbarProps {
   onDeselectAll: () => void;
   onStarSelected: () => void;
   onRemoveSelected: () => void;
+  isAdmin: boolean;
+  trashCount: number;
+  onOpenTrash: () => void;
 }
 
 export function VaultToolbar({
@@ -67,6 +71,7 @@ export function VaultToolbar({
   theme,
   onToggleTheme,
   onOpenSettings,
+  onOpenAsAdmin,
   filter,
   onFilterChange,
   filterTabs,
@@ -80,6 +85,9 @@ export function VaultToolbar({
   onDeselectAll,
   onStarSelected,
   onRemoveSelected,
+  isAdmin,
+  trashCount,
+  onOpenTrash,
 }: VaultToolbarProps) {
   const isMobile = useIsMobile();
   const allSelected = totalCount > 0 && selectedCount >= totalCount;
@@ -103,11 +111,19 @@ export function VaultToolbar({
       />
       <MenuRow icon={<Settings size={18} />} label="Vault settings" onClick={onOpenSettings} />
       <div className="mt-2 border-t border-vault-border pt-2">
-        <MenuRow
-          icon={<Shield size={18} />}
-          label="Admin console"
-          onClick={() => { window.location.assign('/admin'); }}
-        />
+        {isAdmin ? (
+          <MenuRow
+            icon={<HardDrive size={18} />}
+            label="Open as admin"
+            onClick={onOpenAsAdmin}
+          />
+        ) : (
+          <MenuRow
+            icon={<Shield size={18} />}
+            label="Admin console"
+            onClick={() => { window.location.assign('/admin'); }}
+          />
+        )}
       </div>
     </>
   );
@@ -147,7 +163,7 @@ export function VaultToolbar({
           <button
             onClick={onRemoveSelected}
             disabled={selectedCount === 0}
-            aria-label="Move selected to archive"
+            aria-label="Move selected to Trash"
             className="flex h-11 w-11 items-center justify-center text-vault-danger transition-colors hover:bg-vault-danger/10 disabled:opacity-30"
           >
             <Trash2 size={18} />
@@ -189,6 +205,19 @@ export function VaultToolbar({
               className="flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
             >
               <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
+            </button>
+            <button
+              onClick={onOpenTrash}
+              title={trashCount > 0 ? `Trash (${trashCount})` : 'Trash'}
+              aria-label={trashCount > 0 ? `Trash (${trashCount})` : 'Trash'}
+              className="relative flex h-11 w-11 items-center justify-center text-vault-text transition-colors hover:bg-vault-elevated"
+            >
+              <Trash2 size={18} />
+              {trashCount > 0 && (
+                <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center bg-vault-danger px-1 text-[9px] font-semibold leading-none text-white">
+                  {trashCount > 99 ? '99+' : trashCount}
+                </span>
+              )}
             </button>
             <div className="relative">
               <button
