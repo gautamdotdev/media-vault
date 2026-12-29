@@ -95,6 +95,7 @@ export interface AdminStorageSettings {
   strategy: "fill-first" | "least-used" | "round-robin";
   fillThresholdPct: number;
   defaultAcceptingUploads: boolean;
+  primaryStorageAccountKey: string | null;
   roundRobinCursor?: number;
   replicationEnabled: boolean;
   replicationCopies: number;
@@ -644,7 +645,12 @@ export const adminApi = {
   },
 
   async updateStorageSettings(
-    input: Partial<Pick<AdminStorageSettings, "strategy" | "fillThresholdPct" | "defaultAcceptingUploads">>,
+    input: Partial<
+      Pick<
+        AdminStorageSettings,
+        "strategy" | "fillThresholdPct" | "defaultAcceptingUploads" | "primaryStorageAccountKey"
+      >
+    >,
   ): Promise<AdminStorageSettings> {
     const result = await adminRequest<{ success: boolean; settings: AdminStorageSettings }>(
       "/api/admin/storage/settings",

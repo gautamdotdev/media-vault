@@ -97,6 +97,7 @@ export function StoragePanel() {
     strategy: "fill-first" as "fill-first" | "least-used" | "round-robin",
     fillThresholdPct: "90",
     defaultAcceptingUploads: true,
+    primaryStorageAccountKey: "",
   });
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -115,6 +116,7 @@ export function StoragePanel() {
       strategy: data.storage.settings.strategy,
       fillThresholdPct: String(data.storage.settings.fillThresholdPct),
       defaultAcceptingUploads: data.storage.settings.defaultAcceptingUploads,
+      primaryStorageAccountKey: data.storage.settings.primaryStorageAccountKey || "",
     });
     setSettingsLoaded(true);
     if (!migrationSource && data.storage.accounts.length) {
@@ -152,6 +154,7 @@ export function StoragePanel() {
             strategy: settings.strategy,
             fillThresholdPct: Number(settings.fillThresholdPct) || 90,
             defaultAcceptingUploads: settings.defaultAcceptingUploads,
+            primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
           }),
         ),
       "Storage settings saved",
@@ -508,9 +511,26 @@ export function StoragePanel() {
 
       <AdminCard
         title="Routing settings"
-        description="Controls how new uploads choose an account. Changes require password confirmation."
+        description="A primary account receives all new uploads by itself; capacity errors do not spill into other accounts, and replication is skipped. Otherwise the routing strategy chooses accounts. Changes require password confirmation."
       >
-        <form onSubmit={(event) => void saveSettings(event)} className="grid gap-3 sm:grid-cols-3">
+        <form onSubmit={(event) => void saveSettings(event)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <AdminField label="Primary storage account" hint="Uploads go only to this account while selected.">
+            <AdminSelect
+              value={settings.primaryStorageAccountKey}
+              onChange={(event) =>
+                setSettings({ ...settings, primaryStorageAccountKey: event.target.value })
+              }
+            >
+              <option value="">Automatic (routing strategy)</option>
+              {accounts
+                .filter((account) => account.status === "active")
+                .map((account) => (
+                  <option key={account.key} value={account.key}>
+                    {account.label} · {account.provider === "r2" ? "R2" : "Cloudinary"}
+                  </option>
+                ))}
+            </AdminSelect>
+          </AdminField>
           <AdminField label="Strategy">
             <AdminSelect
               value={settings.strategy}
@@ -544,7 +564,7 @@ export function StoragePanel() {
               Enabled by default
             </label>
           </AdminField>
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-2 lg:col-span-4">
             <AdminButton type="submit" size="sm" disabled={busy === "settings"}>
               {busy === "settings" ? <Loader2 size={13} className="animate-spin" /> : <Settings2 size={13} />}
               Save settings
@@ -571,6 +591,9 @@ export function StoragePanel() {
                   </p>
                 </div>
                 <AdminBadge tone={statusTone(account.status)}>{account.status}</AdminBadge>
+                {settings.primaryStorageAccountKey === account.key && (
+                  <AdminBadge tone="success">primary</AdminBadge>
+                )}
                 <AdminBadge tone={statusTone(account.health?.state || "unknown")}>
                   {account.health?.state || "unknown"}
                 </AdminBadge>

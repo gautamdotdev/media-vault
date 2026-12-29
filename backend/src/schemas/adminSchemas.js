@@ -84,6 +84,7 @@ export const adminStorageSettingsSchema = z.object({
   strategy: z.enum(["fill-first", "least-used", "round-robin"]).optional(),
   fillThresholdPct: z.coerce.number().int().min(1).max(100).optional(),
   defaultAcceptingUploads: z.boolean().optional(),
+  primaryStorageAccountKey: z.string().regex(accountKeyPattern).nullable().optional(),
   replicationEnabled: z.boolean().optional(),
   replicationCopies: z.coerce.number().int().min(1).max(5).optional(),
   replicationTargetKeys: z.array(z.string().regex(accountKeyPattern)).max(50).optional(),

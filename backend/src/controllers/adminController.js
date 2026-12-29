@@ -254,6 +254,7 @@ export const getStorageAccounts = asyncHandler(async (_req, res) => {
       strategy: settings.strategy,
       fillThresholdPct: settings.fillThresholdPct,
       defaultAcceptingUploads: settings.defaultAcceptingUploads,
+      primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,
       replicationTargetKeys: settings.replicationTargetKeys || [],
@@ -318,6 +319,7 @@ export const getStorageSettings = asyncHandler(async (_req, res) => {
       strategy: settings.strategy,
       fillThresholdPct: settings.fillThresholdPct,
       defaultAcceptingUploads: settings.defaultAcceptingUploads,
+      primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
       roundRobinCursor: settings.roundRobinCursor,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,
@@ -330,6 +332,19 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
   const settings = await getStorageSettingsDoc();
   for (const field of ["strategy", "fillThresholdPct", "defaultAcceptingUploads"]) {
     if (req.body[field] !== undefined) settings[field] = req.body[field];
+  }
+  if (req.body.primaryStorageAccountKey !== undefined) {
+    const key = req.body.primaryStorageAccountKey;
+    if (key !== null) {
+      const account = await StorageAccount.findOne({ key, status: "active" }).select("_id").lean();
+      if (!account) {
+        throw new AppError("Primary storage account must exist and be active.", 400, "VALIDATION_ERROR");
+      }
+      settings.replicationEnabled = false;
+      settings.replicationCopies = 1;
+      settings.replicationTargetKeys = [];
+    }
+    settings.primaryStorageAccountKey = key;
   }
   if (req.body.replicationEnabled !== undefined) {
     settings.replicationEnabled = Boolean(req.body.replicationEnabled);
@@ -354,6 +369,7 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
       strategy: settings.strategy,
       fillThresholdPct: settings.fillThresholdPct,
       defaultAcceptingUploads: settings.defaultAcceptingUploads,
+      primaryStorageAccountKey: settings.primaryStorageAccountKey || null,
       roundRobinCursor: settings.roundRobinCursor,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,

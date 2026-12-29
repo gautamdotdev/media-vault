@@ -14,6 +14,7 @@ import {
 import { replicateMedia } from "./replicationService.js";
 import { adjustAccountCounters } from "./storageAccountService.js";
 import {
+  getStorageSettingsDoc,
   invalidateReservedCache,
   pickAccountForMigration,
   pickAccountForUpload,
@@ -121,9 +122,7 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, folde
   const vault = await Vault.findOne({ vaultId, destroyedAt: null }).select("folders");
   if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
   const folderIds = new Set((vault.folders || []).map((folder) => folder.folderId));
-
-  const results = [];
-  for (const file of files) {
+  const normalizedFiles = files.map((file) => {
     const clientId = String(file.clientId || "").slice(0, 100);
     if (!clientId) {
       throw new AppError("clientId is required for every file", 400, "VALIDATION_ERROR");
@@ -132,26 +131,43 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, folde
     if (uploadFolderId && !folderIds.has(uploadFolderId)) {
       throw new AppError("Folder not found", 404, "FOLDER_NOT_FOUND");
     }
-    const fileSize = parseFileSize(file.fileSize);
-    const resourceType = normalizeResourceType(file.resourceType);
+    return {
+      file,
+      clientId,
+      uploadFolderId,
+      fileSize: parseFileSize(file.fileSize),
+      resourceType: normalizeResourceType(file.resourceType),
+    };
+  });
+  const clientIds = [...new Set(normalizedFiles.map((item) => item.clientId))];
+  const existingJobs = await UploadJob.find({ vaultId, clientId: { $in: clientIds } });
+  const jobsByClientId = new Map(existingJobs.map((job) => [job.clientId, job]));
+  const jobsToCreate = [
+    ...new Map(
+      normalizedFiles
+        .filter((item) => !jobsByClientId.has(item.clientId))
+        .map((item) => [item.clientId, item]),
+    ).values(),
+  ];
+  const storageSettings = jobsToCreate.length ? await getStorageSettingsDoc() : null;
+  let primaryAccountKey = null;
+  if (storageSettings?.primaryStorageAccountKey) {
+    primaryAccountKey = await pickAccountForUpload({
+      vaultId,
+      fileSize: jobsToCreate.reduce((sum, item) => sum + item.fileSize, 0),
+      settings: storageSettings,
+    });
+  }
+  const providersByAccount = new Map();
+  const signaturesByClientId = new Map();
 
-    const existing = await UploadJob.findOne({ vaultId, clientId });
-    if (existing) {
-      results.push(serializeJob(existing, { includeSignature: await buildSignature(existing) }));
-      continue;
-    }
-
-    const storageAccountKey = await pickAccountForUpload({ vaultId, fileSize });
-    const provider = await getAccountProvider(storageAccountKey);
-    const publicId = `${folderForVault(vaultId)}/${uuid()}`;
-    const chunked = provider === "cloudinary" && fileSize > SINGLE_UPLOAD_THRESHOLD;
-    const totalChunks = chunked ? Math.max(1, Math.ceil(fileSize / CHUNK_SIZE)) : 1;
-
-    const jobId = uuid();
-    let job;
-    try {
-      job = await UploadJob.create({
-        jobId,
+  if (primaryAccountKey && jobsToCreate.length) {
+    const provider = await getAccountProvider(primaryAccountKey);
+    providersByAccount.set(primaryAccountKey, provider);
+    const jobInputs = jobsToCreate.map(({ file, clientId, uploadFolderId, fileSize, resourceType }) => {
+      const chunked = provider === "cloudinary" && fileSize > SINGLE_UPLOAD_THRESHOLD;
+      return {
+        jobId: uuid(),
         clientId,
         vaultId,
         batchId: batchId || null,
@@ -161,12 +177,12 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, folde
         resourceType,
         fingerprint: String(file.fingerprint || `${file.fileName}|${fileSize}|${file.lastModified || 0}`).slice(0, 300),
         folderId: uploadFolderId,
-        storageAccountKey,
-        publicId,
+        storageAccountKey: primaryAccountKey,
+        publicId: `${folderForVault(vaultId)}/${uuid()}`,
         uploadId: uuid(),
         chunked,
         chunkSize: CHUNK_SIZE,
-        totalChunks,
+        totalChunks: chunked ? Math.max(1, Math.ceil(fileSize / CHUNK_SIZE)) : 1,
         uploadedChunks: [],
         bytesUploaded: 0,
         status: "created",
@@ -174,20 +190,87 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, folde
         deviceName: deviceName || null,
         heartbeatAt: new Date(),
         expiresAt: new Date(Date.now() + env.uploadJobTtlHours * 60 * 60 * 1000),
-      });
+      };
+    });
+    try {
+      await UploadJob.insertMany(jobInputs, { ordered: false });
     } catch (error) {
-      if (error?.code === 11000) {
-        job = await UploadJob.findOne({ vaultId, clientId });
-      } else {
-        throw error;
-      }
+      const writeErrors = error?.writeErrors || [];
+      const duplicateOnly =
+        error?.code === 11000 ||
+        (writeErrors.length > 0 &&
+          writeErrors.every((entry) => entry?.code === 11000 || entry?.err?.code === 11000));
+      if (!duplicateOnly) throw error;
     }
-
+    const persistedJobs = await UploadJob.find({
+      vaultId,
+      clientId: { $in: jobsToCreate.map((item) => item.clientId) },
+    });
+    for (const job of persistedJobs) jobsByClientId.set(job.clientId, job);
     invalidateReservedCache();
-    results.push(serializeJob(job, { includeSignature: await buildSignature(job) }));
   }
 
-  return results;
+  for (const item of normalizedFiles) {
+    if (signaturesByClientId.has(item.clientId)) continue;
+    let job = jobsByClientId.get(item.clientId);
+    if (!job) {
+      const { file, clientId, uploadFolderId, fileSize, resourceType } = item;
+      const storageAccountKey =
+        primaryAccountKey ||
+        (await pickAccountForUpload({ vaultId, fileSize, settings: storageSettings }));
+      let provider = providersByAccount.get(storageAccountKey);
+      if (!provider) {
+        provider = await getAccountProvider(storageAccountKey);
+        providersByAccount.set(storageAccountKey, provider);
+      }
+      const publicId = `${folderForVault(vaultId)}/${uuid()}`;
+      const chunked = provider === "cloudinary" && fileSize > SINGLE_UPLOAD_THRESHOLD;
+      const totalChunks = chunked ? Math.max(1, Math.ceil(fileSize / CHUNK_SIZE)) : 1;
+      const jobId = uuid();
+      try {
+        job = await UploadJob.create({
+          jobId,
+          clientId,
+          vaultId,
+          batchId: batchId || null,
+          fileName: String(file.fileName || "upload").slice(0, 500),
+          fileSize,
+          mimeType: String(file.mimeType || "").slice(0, 200) || null,
+          resourceType,
+          fingerprint: String(file.fingerprint || `${file.fileName}|${fileSize}|${file.lastModified || 0}`).slice(0, 300),
+          folderId: uploadFolderId,
+          storageAccountKey,
+          publicId,
+          uploadId: uuid(),
+          chunked,
+          chunkSize: CHUNK_SIZE,
+          totalChunks,
+          uploadedChunks: [],
+          bytesUploaded: 0,
+          status: "created",
+          deviceId: deviceId || null,
+          deviceName: deviceName || null,
+          heartbeatAt: new Date(),
+          expiresAt: new Date(Date.now() + env.uploadJobTtlHours * 60 * 60 * 1000),
+        });
+      } catch (error) {
+        if (error?.code === 11000) {
+          job = await UploadJob.findOne({ vaultId, clientId });
+        } else {
+          throw error;
+        }
+      }
+      jobsByClientId.set(clientId, job);
+      invalidateReservedCache();
+    }
+
+    signaturesByClientId.set(
+      item.clientId,
+      serializeJob(job, { includeSignature: await buildSignature(job) }),
+    );
+  }
+
+  return normalizedFiles.map((item) => signaturesByClientId.get(item.clientId));
 }
 
 export async function getJobForVault(jobId, vaultId) {

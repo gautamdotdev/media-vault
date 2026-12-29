@@ -2,7 +2,7 @@ import { StorageAccount } from "../models/StorageAccount.js";
 import { StorageSettings } from "../models/StorageSettings.js";
 import { UploadJob } from "../models/UploadJob.js";
 import { Vault } from "../models/Vault.js";
-import { storageFull } from "../utils/errors.js";
+import { AppError, storageFull } from "../utils/errors.js";
 
 const RESERVED_CACHE_MS = 15 * 1000;
 let reservedCache = { at: 0, byAccount: new Map() };
@@ -53,14 +53,26 @@ function hasRoom(account, fileSize, reserved, thresholdPct) {
 /**
  * Pick the Cloudinary account for a new upload and persist the sticky choice.
  */
-export async function pickAccountForUpload({ vaultId, fileSize = 0 }) {
-  const settings = await getStorageSettingsDoc();
+export async function pickAccountForUpload({ vaultId, fileSize = 0, settings: configuredSettings = null }) {
+  const settings = configuredSettings || (await getStorageSettingsDoc());
   const thresholdPct = Number(settings.fillThresholdPct || 90);
   const accounts = await StorageAccount.find({ status: "active" }).sort({ priority: 1 });
   if (!accounts.length) throw storageFull();
 
   const reserved = await reservedByAccount();
   const vault = vaultId ? await Vault.findOne({ vaultId }) : null;
+
+  if (settings.primaryStorageAccountKey) {
+    const primary = accounts.find((account) => account.key === settings.primaryStorageAccountKey);
+    if (!primary) {
+      throw new AppError("The configured primary storage account is not active.", 503, "PRIMARY_STORAGE_UNAVAILABLE");
+    }
+    if (!hasRoom(primary, fileSize, reserved.get(primary.key), thresholdPct)) throw storageFull();
+    if (vault && vault.storageAccountKey !== primary.key) {
+      await Vault.updateOne({ vaultId }, { $set: { storageAccountKey: primary.key } });
+    }
+    return primary.key;
+  }
 
   // 1. Admin pin
   if (vault?.storagePin) {

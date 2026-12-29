@@ -16,6 +16,7 @@ async function pickReplicaAccounts(primaryAccountKey, copies) {
   const remaining = Math.max(0, copies - 1);
   if (!remaining) return [];
   const settings = await getReplicationSettings();
+  if (settings.primaryStorageAccountKey) return [];
   if (!settings.replicationEnabled) return [];
 
   const active = await StorageAccount.find({
@@ -44,7 +45,7 @@ export async function replicateMedia({
   resourceType = "image",
 }) {
   const settings = await getReplicationSettings();
-  if (!settings.replicationEnabled) return [];
+  if (settings.primaryStorageAccountKey || !settings.replicationEnabled) return [];
   const copies = Math.min(Math.max(Number(settings.replicationCopies) || 1, 1), 5);
   const targets = await pickReplicaAccounts(primaryAccountKey, copies);
   if (!targets.length) return [];
