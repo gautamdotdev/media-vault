@@ -7,6 +7,7 @@ export const createJobsSchema = z.object({
   batchId: z.string().max(100).optional().nullable(),
   deviceId: z.string().max(100).optional().nullable(),
   deviceName: z.string().max(120).optional().nullable(),
+  folderId: z.string().max(100).optional().nullable(),
   files: z
     .array(
       z.object({
@@ -17,6 +18,7 @@ export const createJobsSchema = z.object({
         resourceType: z.enum(["image", "video", "auto"]).optional(),
         lastModified: z.coerce.number().optional(),
         fingerprint: z.string().max(300).optional(),
+        folderId: z.string().max(100).nullable().optional(),
       }),
     )
     .min(1)
