@@ -34,6 +34,7 @@ export interface UploadedMedia {
   public_id: string;
   duration?: string;
   cloudinaryPublicId: string;
+  folderId?: string | null;
 }
 
 export interface UploadProgressCallback {
@@ -45,6 +46,7 @@ export interface UploadBatchOptions {
   vaultId: string;
   /** Upload the original bytes without compression or format conversion. */
   originalQuality?: boolean;
+  folderId?: string | null;
   onProgress?: UploadProgressCallback;
   onFileComplete?: (media: UploadedMedia, fileIndex: number) => void | Promise<void>;
   signal?: AbortSignal;
@@ -78,6 +80,7 @@ async function uploadOne(
   onProgress: UploadProgressCallback | undefined,
   signal: AbortSignal,
   originalQuality = getOriginalQualityPreference(),
+  folderId: string | null = null,
 ): Promise<UploadedMedia> {
   const isVideo = file.type.startsWith("video/");
   const resourceType = isVideo ? "video" : "image";
@@ -90,7 +93,7 @@ async function uploadOne(
 
   const preparedFile = await compressImage(file, { preserveOriginal: originalQuality });
 
-  await persistQueuedUpload(preparedFile, vaultId, taskId);
+  await persistQueuedUpload(preparedFile, vaultId, taskId, folderId);
 
   let baseParams: UploadTaskParams | null = null;
 
@@ -100,6 +103,7 @@ async function uploadOne(
       fileName: preparedFile.name,
       fileSize: preparedFile.size,
       resourceType,
+      folderId,
     });
     baseParams = toTaskParams(response);
     return baseParams;
@@ -142,6 +146,7 @@ async function uploadOne(
             public_id: result.public_id,
             duration,
             cloudinaryPublicId: result.cloudinaryPublicId,
+            folderId,
           };
           await removeQueuedUpload(taskId);
           resolve(media);
@@ -166,7 +171,15 @@ async function uploadOne(
 export async function uploadFilesToCloudinary(
   options: UploadBatchOptions,
 ): Promise<UploadBatchResult> {
-  const { files, vaultId, originalQuality, onProgress, onFileComplete, signal } = options;
+  const {
+    files,
+    vaultId,
+    originalQuality,
+    folderId = null,
+    onProgress,
+    onFileComplete,
+    signal,
+  } = options;
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener("abort", abort, { once: true });
@@ -187,6 +200,7 @@ export async function uploadFilesToCloudinary(
           onProgress,
           controller.signal,
           originalQuality,
+          folderId,
         );
         media.push(uploaded);
         await onFileComplete?.(uploaded, fileIndex);
@@ -206,12 +220,13 @@ export async function queueFilesForLaterUpload(
   vaultId: string,
   files: File[],
   onProgress?: UploadProgressCallback,
+  folderId: string | null = null,
 ): Promise<string[]> {
   const ids: string[] = [];
   for (let index = 0; index < files.length; index++) {
     const file = files[index];
     const id = crypto.randomUUID();
-    await persistQueuedUpload(file, vaultId, id);
+    await persistQueuedUpload(file, vaultId, id, folderId);
     ids.push(id);
     onProgress?.(index, "queued", {
       loaded: 0,
@@ -250,6 +265,8 @@ export async function resumePendingUploads(
           item.id,
           undefined,
           new AbortController().signal,
+          undefined,
+          item.folderId ?? null,
         );
         await onMedia(item.vaultId, media);
         resumed++;

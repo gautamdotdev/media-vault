@@ -10,6 +10,7 @@ export interface QueuedUpload {
   blob: Blob;
   createdAt: number;
   attempts: number;
+  folderId?: string | null;
 }
 
 class UploadDatabase extends Dexie {
@@ -39,6 +40,7 @@ export async function persistQueuedUpload(
   file: File,
   vaultId: string,
   id: string,
+  folderId: string | null = null,
 ): Promise<void> {
   await requestPersistentStorage();
   await uploadDb.uploads.put({
@@ -51,6 +53,7 @@ export async function persistQueuedUpload(
     blob: file,
     createdAt: Date.now(),
     attempts: 0,
+    folderId,
   });
 }
 

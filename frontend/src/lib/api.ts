@@ -75,6 +75,7 @@ export interface UploadedMediaItem {
   public_id: string;
   duration?: string;
   cloudinaryPublicId: string;
+  folderId?: string | null;
 }
 
 export interface AccessVaultResult {
@@ -373,6 +374,7 @@ export const api = {
     fileName: string;
     fileSize: number;
     resourceType?: string;
+    folderId?: string | null;
   }): Promise<UploadSignatureResponse> {
     return request<UploadSignatureResponse>("/api/uploads/sign", {
       method: "POST",

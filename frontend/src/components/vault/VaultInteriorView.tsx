@@ -493,6 +493,8 @@ function VaultInteriorContent({
         <UploadViewV2
           vaultId={vaultId}
           initialFiles={droppedFiles}
+          folders={vault.folders}
+          initialFolderId={activeFolder === 'all' || activeFolder === 'unfiled' ? null : activeFolder}
           onClose={() => { setUploadView(false); setDroppedFiles([]); }}
           onUpload={handleUpload}
         />
@@ -502,6 +504,8 @@ function VaultInteriorContent({
     return (
       <UploadView
         initialFiles={droppedFiles}
+        folders={vault.folders}
+        initialFolderId={activeFolder === 'all' || activeFolder === 'unfiled' ? null : activeFolder}
         onClose={() => { setUploadView(false); setDroppedFiles([]); }}
         onUpload={handleUpload}
       />
@@ -658,13 +662,14 @@ function VaultInteriorContent({
 
       {(vault.folders?.length ?? 0) > 0 && (
         <div className="flex gap-1 overflow-x-auto border-b border-vault-border px-page py-2 no-scrollbar" role="tablist" aria-label="Folders">
-          <FolderChip active={activeFolder === 'all'} label="All" onClick={() => setActiveFolder('all')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
-          <FolderChip active={activeFolder === 'unfiled'} label="Unfiled" onClick={() => setActiveFolder('unfiled')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
+          <FolderChip active={activeFolder === 'all'} label="All" dropFolderId={null} onClick={() => setActiveFolder('all')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
+          <FolderChip active={activeFolder === 'unfiled'} label="Unfiled" dropFolderId={null} onClick={() => setActiveFolder('unfiled')} onDropIds={(ids) => void moveItemsToFolder(ids, null)} />
           {vault.folders?.map((folder) => (
             <FolderChip
               key={folder.folderId}
               active={activeFolder === folder.folderId}
               label={folder.name}
+              dropFolderId={folder.folderId}
               onClick={() => setActiveFolder(folder.folderId)}
               onDropIds={(ids) => void moveItemsToFolder(ids, folder.folderId)}
             />
@@ -771,11 +776,13 @@ function readDroppedMediaIds(event: React.DragEvent): string[] {
 function FolderChip({
   label,
   active,
+  dropFolderId,
   onClick,
   onDropIds,
 }: {
   label: string;
   active: boolean;
+  dropFolderId: string | null;
   onClick: () => void;
   onDropIds: (ids: string[]) => void;
 }) {
@@ -784,6 +791,7 @@ function FolderChip({
       type="button"
       role="tab"
       aria-selected={active}
+      data-folder-drop-target={dropFolderId ?? ''}
       onClick={onClick}
       onDragOver={(event) => {
         event.preventDefault();

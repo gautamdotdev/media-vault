@@ -291,7 +291,7 @@ export function useVaultActions(vaultId: string) {
       }
 
       if (!navigator.onLine) {
-        await queueFilesForLaterUpload(vaultId, files, onProgress);
+        await queueFilesForLaterUpload(vaultId, files, onProgress, options?.folderId ?? null);
         return { failed: 0, queued: true };
       }
 
@@ -299,6 +299,7 @@ export function useVaultActions(vaultId: string) {
         files,
         vaultId,
         originalQuality: options?.originalQuality,
+        folderId: options?.folderId ?? null,
         onProgress,
         onFileComplete: async (media) => {
           const updated = await api.addMediaToVault(vaultId, [media]);

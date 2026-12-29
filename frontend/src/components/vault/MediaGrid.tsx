@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Star, Play, Check } from 'lucide-react';
 import { VaultImage, VaultVideoThumb } from './mediaThumbs';
 import { isImageMedia, isVideoMedia } from './mediaType';
@@ -46,6 +46,7 @@ export function MediaGrid({
   onStartSelection,
   onRangeSelect,
   onAddToSelection,
+  onDropToFolder,
   onPreview,
   onToggleStar,
   onUpload,
@@ -55,14 +56,29 @@ export function MediaGrid({
   const sharedSet = useMemo(() => new Set(sharedIds), [sharedIds]);
   const shareModeSelected = showShareCheckboxes && shareMode === 'selected';
   const anchorRef = useRef<number | null>(null);
+  const draggedAtRef = useRef(0);
   const dragRef = useRef<{ active: boolean; lastId: string | null }>({ active: false, lastId: null });
+  const pointerDragRef = useRef<{
+    pointerId: number;
+    mediaId: string;
+    ids: string[];
+    x: number;
+    y: number;
+    active: boolean;
+  } | null>(null);
+  const [dragPreview, setDragPreview] = useState<{ ids: string[]; x: number; y: number } | null>(null);
 
-  const dragMedia = useCallback(
-    (event: React.DragEvent, id: string) => {
-      const ids = selectMode && selected.has(id) ? Array.from(selected) : [id];
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('application/x-vault-media', JSON.stringify(ids));
-      event.dataTransfer.setData('text/plain', ids.join(','));
+  const startPointerDrag = useCallback(
+    (event: React.PointerEvent, id: string) => {
+      pointerDragRef.current = {
+        pointerId: event.pointerId,
+        mediaId: id,
+        ids: selectMode && selected.has(id) ? Array.from(selected) : [id],
+        x: event.clientX,
+        y: event.clientY,
+        active: false,
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
     },
     [selectMode, selected],
   );
@@ -78,6 +94,7 @@ export function MediaGrid({
 
   const activate = useCallback(
     (item: MediaItem, index: number, event?: React.MouseEvent | React.KeyboardEvent) => {
+      if (Date.now() - draggedAtRef.current < 600) return;
       const multi = event && 'ctrlKey' in event && (event.ctrlKey || event.metaKey);
       const range = event && 'shiftKey' in event && event.shiftKey;
 
@@ -123,6 +140,7 @@ export function MediaGrid({
   );
 
   const handleDragMove = (event: React.PointerEvent) => {
+    if (pointerDragRef.current?.active) return;
     if (!dragRef.current.active) return;
     const target = document.elementFromPoint(event.clientX, event.clientY);
     const tile = target instanceof Element ? target.closest<HTMLElement>('[data-media-id]') : null;
@@ -133,15 +151,47 @@ export function MediaGrid({
     }
   };
 
-  const endDrag = () => {
+  const handlePointerMove = (event: React.PointerEvent) => {
+    handleDragMove(event);
+    const pointerDrag = pointerDragRef.current;
+    if (!pointerDrag || pointerDrag.pointerId !== event.pointerId || !selectMode) return;
+
+    if (!pointerDrag.active && Math.hypot(event.clientX - pointerDrag.x, event.clientY - pointerDrag.y) < 8) {
+      return;
+    }
+
+    pointerDrag.active = true;
+    const ids =
+      selected.has(pointerDrag.mediaId) && selectMode
+        ? Array.from(selected)
+        : pointerDrag.ids;
+    pointerDrag.ids = ids;
+    setDragPreview({ ids, x: event.clientX, y: event.clientY });
+    event.preventDefault();
+  };
+
+  const endDrag = (event: React.PointerEvent) => {
+    const pointerDrag = pointerDragRef.current;
+    if (pointerDrag?.pointerId === event.pointerId && pointerDrag.active) {
+      draggedAtRef.current = Date.now();
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const folder = target instanceof Element
+        ? target.closest<HTMLElement>('[data-folder-drop-target]')
+        : null;
+      if (folder && onDropToFolder) {
+        const folderId = folder.dataset.folderDropTarget || null;
+        onDropToFolder(folderId, pointerDrag.ids);
+      }
+    }
+    pointerDragRef.current = null;
+    setDragPreview(null);
     dragRef.current = { active: false, lastId: null };
   };
 
   const containerHandlers = {
-    onPointerMove: handleDragMove,
+    onPointerMove: handlePointerMove,
     onPointerUp: endDrag,
     onPointerCancel: endDrag,
-    onPointerLeave: endDrag,
   };
 
   if (items.length === 0) {
@@ -177,10 +227,11 @@ export function MediaGrid({
             isSelected={selectMode && !showShareCheckboxes && selected.has(item.id)}
             selectMode={selectMode}
             showShareCheckboxes={showShareCheckboxes}
+            isDragging={Boolean(dragPreview?.ids.includes(item.id))}
             onActivate={activate}
             onLongPress={() => startSelection(item.id, idx)}
             onToggleStar={onToggleStar}
-            onDragMedia={dragMedia}
+            onPointerDragStart={startPointerDrag}
           />
         ))}
       </div>
@@ -205,12 +256,46 @@ export function MediaGrid({
           isSelected={selectMode && !showShareCheckboxes && selected.has(item.id)}
           selectMode={selectMode}
           showShareCheckboxes={showShareCheckboxes}
+          isDragging={Boolean(dragPreview?.ids.includes(item.id))}
           onActivate={activate}
           onLongPress={() => startSelection(item.id, idx)}
           onToggleStar={onToggleStar}
-          onDragMedia={dragMedia}
+          onPointerDragStart={startPointerDrag}
         />
       ))}
+      {dragPreview && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed z-[100] h-16 w-16"
+          style={{ left: dragPreview.x, top: dragPreview.y, transform: 'translate(-50%, -60%)' }}
+        >
+          {dragPreview.ids.slice(0, 3).map((id, index) => {
+            const item = items.find((entry) => entry.id === id);
+            if (!item) return null;
+            return (
+              <div
+                key={id}
+                className="absolute inset-0 overflow-hidden rounded-md border-2 border-vault-bg bg-vault-elevated shadow-xl"
+                style={{
+                  transform: `translate(${index * 4}px, ${index * 4}px) rotate(${(index - 1) * 5}deg) scale(${1 - index * 0.06})`,
+                  zIndex: 3 - index,
+                }}
+              >
+                {isImageMedia(item) && item.url ? (
+                  <VaultImage media={item} className="h-full w-full object-cover" width={96} sizes="64px" />
+                ) : isVideoMedia(item) && item.url ? (
+                  <VaultVideoThumb media={item} className="h-full w-full object-cover" width={96} />
+                ) : null}
+              </div>
+            );
+          })}
+          {dragPreview.ids.length > 1 && (
+            <span className="absolute -right-2 -top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-vault-accent px-1 text-[10px] font-semibold text-vault-bg shadow">
+              {dragPreview.ids.length}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -222,11 +307,12 @@ interface TileProps {
   isSelectedForShare: boolean;
   isSelected: boolean;
   selectMode: boolean;
+  isDragging: boolean;
   showShareCheckboxes: boolean;
   onActivate: (item: MediaItem, index: number, event?: React.MouseEvent | React.KeyboardEvent) => void;
   onLongPress: () => void;
   onToggleStar: (id: string) => void;
-  onDragMedia: (event: React.DragEvent, id: string) => void;
+  onPointerDragStart: (event: React.PointerEvent, id: string) => void;
 }
 
 function SelectionBadge({ selected }: { selected: boolean }) {
@@ -250,17 +336,18 @@ const GridTile = memo(function GridTile({
   isShared,
   isSelectedForShare,
   isSelected,
+  isDragging,
   selectMode,
   showShareCheckboxes,
   onActivate,
   onLongPress,
   onToggleStar,
-  onDragMedia,
+  onPointerDragStart,
 }: TileProps) {
   const { longPressHandlers, onClick, onKeyDown } = useLongPress({
     onLongPress,
     onActivate: (event) => onActivate(item, index, event),
-    disabled: showShareCheckboxes,
+    disabled: showShareCheckboxes || selectMode,
   });
   const selected = isSelected || isSelectedForShare;
 
@@ -271,14 +358,17 @@ const GridTile = memo(function GridTile({
       aria-label={item.name}
       tabIndex={0}
       data-media-id={item.id}
-      draggable={selectMode}
-      onDragStart={(event) => onDragMedia(event, item.id)}
+      {...longPressHandlers}
+      onPointerDown={(event) => {
+        onPointerDragStart(event, item.id);
+        longPressHandlers.onPointerDown(event);
+      }}
       onClick={onClick}
       onKeyDown={onKeyDown}
-      className={`media-surface group relative cursor-pointer select-none overflow-hidden outline-none transition-shadow ${
+      className={`media-surface group relative cursor-pointer select-none overflow-hidden outline-none transition-all ${
         selected ? 'ring-2 ring-inset ring-vault-accent' : 'ring-1 ring-inset ring-transparent'
-      }`}
-      {...longPressHandlers}
+      } ${isDragging ? 'scale-90 opacity-50' : ''}`}
+      style={{ touchAction: selectMode ? 'none' : 'pan-y' }}
     >
       <div className="relative aspect-square overflow-hidden bg-vault-elevated">
         {isImageMedia(item) && item.url ? (
@@ -345,17 +435,18 @@ const ListTile = memo(function ListTile({
   isShared,
   isSelectedForShare,
   isSelected,
+  isDragging,
   selectMode,
   showShareCheckboxes,
   onActivate,
   onLongPress,
   onToggleStar,
-  onDragMedia,
+  onPointerDragStart,
 }: TileProps) {
   const { longPressHandlers, onClick, onKeyDown } = useLongPress({
     onLongPress,
     onActivate: (event) => onActivate(item, index, event),
-    disabled: showShareCheckboxes,
+    disabled: showShareCheckboxes || selectMode,
   });
   const selected = isSelected || isSelectedForShare;
 
@@ -366,14 +457,17 @@ const ListTile = memo(function ListTile({
       aria-label={item.name}
       tabIndex={0}
       data-media-id={item.id}
-      draggable={selectMode}
-      onDragStart={(event) => onDragMedia(event, item.id)}
+      {...longPressHandlers}
+      onPointerDown={(event) => {
+        onPointerDragStart(event, item.id);
+        longPressHandlers.onPointerDown(event);
+      }}
       onClick={onClick}
       onKeyDown={onKeyDown}
-      className={`media-surface flex min-h-14 cursor-pointer select-none items-center gap-3 border-b border-vault-border/40 px-2 py-2 transition-colors outline-none hover:bg-vault-elevated ${
+      className={`media-surface flex min-h-14 cursor-pointer select-none items-center gap-3 border-b border-vault-border/40 px-2 py-2 transition-all outline-none hover:bg-vault-elevated ${
         selected ? 'bg-vault-accent/10 ring-2 ring-inset ring-vault-accent' : ''
-      }`}
-      {...longPressHandlers}
+      } ${isDragging ? 'scale-95 opacity-50' : ''}`}
+      style={{ touchAction: selectMode ? 'none' : 'pan-y' }}
     >
       <div className="relative h-12 w-12 flex-shrink-0 overflow-hidden bg-vault-elevated">
         {isImageMedia(item) && item.url ? (

@@ -17,6 +17,7 @@ import { useOriginalQualityPreference } from "@/lib/upload/uploadPreferences";
 import { useUploadV2Store, type UploadV2Item } from "@/lib/upload/v2/uploadV2Store";
 import { cancelUploadV2Job } from "@/lib/upload/v2/uploadV2Engine";
 import { UploadQualityToggle } from "./UploadQualityToggle";
+import type { VaultFolder } from "./types";
 
 export type UploadV2ResultSummary = {
   failed: number;
@@ -30,9 +31,11 @@ interface UploadViewV2Props {
   onUpload: (
     files: File[],
     onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
-    options?: { retryClientId?: string; originalQuality?: boolean },
+    options?: { retryClientId?: string; originalQuality?: boolean; folderId?: string | null },
   ) => Promise<UploadV2ResultSummary | void> | UploadV2ResultSummary | void;
   initialFiles?: File[];
+  folders?: VaultFolder[];
+  initialFolderId?: string | null;
 }
 
 function isBusyStatus(status: UploadV2Item["status"]) {
@@ -62,7 +65,14 @@ function statusText(item: UploadV2Item): string {
   }
 }
 
-export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: UploadViewV2Props) {
+export function UploadViewV2({
+  vaultId,
+  onClose,
+  onUpload,
+  initialFiles = [],
+  folders = [],
+  initialFolderId = null,
+}: UploadViewV2Props) {
   const items = useUploadV2Store((state) => state.items);
   const active = useUploadV2Store((state) => state.active);
   const addFiles = useUploadV2Store((state) => state.addFiles);
@@ -77,6 +87,7 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
   const [pendingJobs, setPendingJobs] = useState<UploadJob[]>([]);
   const [retryTarget, setRetryTarget] = useState<string | null>(null);
   const [originalQuality, setOriginalQuality] = useOriginalQualityPreference();
+  const [folderId, setFolderId] = useState(initialFolderId ?? "");
 
   const inputRef = useRef<HTMLInputElement>(null);
   const retryInputRef = useRef<HTMLInputElement>(null);
@@ -152,7 +163,7 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
       const result = await onUpload(
         uploadable.map((item) => item.file as File),
         undefined,
-        { originalQuality },
+        { originalQuality, folderId: folderId || null },
       );
       const summary: UploadV2ResultSummary = result || { failed: 0 };
 
@@ -331,6 +342,22 @@ export function UploadViewV2({ vaultId, onClose, onUpload, initialFiles = [] }: 
                 );
               }}
             />
+            {folders.length > 0 && (
+              <label className="mt-3 flex items-center gap-3 text-xs text-vault-muted">
+                Save uploads to
+                <select
+                  value={folderId}
+                  onChange={(event) => setFolderId(event.target.value)}
+                  className="min-h-11 min-w-0 flex-1 border border-vault-border bg-vault-elevated px-3 text-sm text-vault-text"
+                  aria-label="Upload folder"
+                >
+                  <option value="">Vault root</option>
+                  {folders.map((folder) => (
+                    <option key={folder.folderId} value={folder.folderId}>{folder.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <div
               onDragOver={(event) => {

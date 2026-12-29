@@ -4,6 +4,7 @@ import heic2any from 'heic2any';
 import type { UploadStage, UploadProgress } from '@/lib/upload/uploadEngine';
 import { useOriginalQualityPreference } from '@/lib/upload/uploadPreferences';
 import { UploadQualityToggle } from './UploadQualityToggle';
+import type { VaultFolder } from './types';
 
 type FileUploadState = 'idle' | 'queued' | 'preparing' | 'uploading' | 'saving' | 'done' | 'error';
 
@@ -60,14 +61,16 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function UploadView({ onClose, onUpload, initialFiles = [] }: {
+export function UploadView({ onClose, onUpload, initialFiles = [], folders = [], initialFolderId = null }: {
   onClose: () => void;
   onUpload: (
     files: File[],
     onProgress: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
-    options?: { originalQuality?: boolean },
+    options?: { originalQuality?: boolean; folderId?: string | null },
   ) => Promise<{ failed: number }> | { failed: number } | void;
   initialFiles?: File[];
+  folders?: VaultFolder[];
+  initialFolderId?: string | null;
 }) {
   const [files, setFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -76,6 +79,7 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
   const [converting, setConverting] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [originalQuality, setOriginalQuality] = useOriginalQualityPreference();
+  const [folderId, setFolderId] = useState(initialFolderId ?? '');
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = async (newFiles: FileList | null | File[]) => {
@@ -141,7 +145,7 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
           };
           return next;
         });
-      }, { originalQuality });
+      }, { originalQuality, folderId: folderId || null });
       const failed = result?.failed ?? 0;
       if (failed > 0) {
         setUploadError(`${failed} file${failed === 1 ? '' : 's'} failed. The successful uploads were saved.`);
@@ -200,6 +204,22 @@ export function UploadView({ onClose, onUpload, initialFiles = [] }: {
               disabled={uploading}
               onChange={setOriginalQuality}
             />
+            {folders.length > 0 && (
+              <label className="mt-3 flex items-center gap-3 text-xs text-vault-muted">
+                Save uploads to
+                <select
+                  value={folderId}
+                  onChange={(event) => setFolderId(event.target.value)}
+                  className="min-h-11 min-w-0 flex-1 border border-vault-border bg-vault-elevated px-3 text-sm text-vault-text"
+                  aria-label="Upload folder"
+                >
+                  <option value="">Vault root</option>
+                  {folders.map((folder) => (
+                    <option key={folder.folderId} value={folder.folderId}>{folder.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div
               onDragOver={e => { e.preventDefault(); setDragging(true); }}
               onDragLeave={() => setDragging(false)}
