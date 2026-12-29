@@ -1,8 +1,11 @@
 import crypto from "crypto";
 import { SweeperLock } from "../models/SweeperLock.js";
 import { UploadJob } from "../models/UploadJob.js";
+import { Vault } from "../models/Vault.js";
 import { finalizeJob } from "./uploadJobService.js";
 import { processArchiveMoves } from "./archiveService.js";
+import { purgeExpiredTrash } from "./trashService.js";
+import { destroyVaultInternal } from "./vaultDestructionService.js";
 import { runNextMigrationBatch } from "./storageMigrationService.js";
 
 const LAZY_LEASE = "lazy-sweep";
@@ -60,6 +63,8 @@ export async function sweep({ budgetMs = 10000, finalizeLimit = 10 } = {}) {
     expired: 0,
     archiveMoves: 0,
     migrations: 0,
+    trashPurged: 0,
+    vaultsDestroyed: 0,
   };
 
   const stallCutoff = new Date(Date.now() - STALL_MS);
@@ -102,6 +107,34 @@ export async function sweep({ budgetMs = 10000, finalizeLimit = 10 } = {}) {
   if (Date.now() - startedAt < budgetMs) {
     const migrations = await runNextMigrationBatch({ budgetMs: Math.min(3000, budgetMs) });
     summary.migrations = migrations.moved;
+  }
+
+  if (Date.now() - startedAt < budgetMs) {
+    try {
+      summary.trashPurged = await purgeExpiredTrash({ limitVaults: 10 });
+    } catch (error) {
+      console.error(`[sweeper] Trash purge failed: ${error?.message || error}`);
+    }
+  }
+
+  if (Date.now() - startedAt < budgetMs) {
+    const dueVaults = await Vault.find({
+      destroyedAt: null,
+      scheduledDestroyAt: { $ne: null, $lte: new Date() },
+    }).limit(5);
+    for (const vault of dueVaults) {
+      if (Date.now() - startedAt > budgetMs) break;
+      try {
+        await destroyVaultInternal({
+          vault,
+          via: "scheduled_destroy",
+          reason: "scheduled_destroy",
+        });
+        summary.vaultsDestroyed += 1;
+      } catch (error) {
+        console.error(`[sweeper] Scheduled destruction failed for ${vault.vaultId}: ${error?.message || error}`);
+      }
+    }
   }
 
   return summary;
