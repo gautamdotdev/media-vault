@@ -28,6 +28,7 @@ export async function archiveMedia({
   via = "user_delete",
   batchId = null,
   req = null,
+  keepInPlace = false,
 }) {
   if (!mediaItems?.length) return { archived: [], skipped: 0 };
 
@@ -38,6 +39,7 @@ export async function archiveMedia({
   const docs = mediaItems.map((media) => {
     const sizeBytes =
       Number(media.sizeBytes) || parseSizeToBytes(media.size) || 0;
+    const originalPublicId = media.cloudinaryPublicId || null;
     return {
       vaultId: vault.vaultId,
       vaultName: vault.name,
@@ -50,11 +52,14 @@ export async function archiveMedia({
       duration: media.duration || null,
       format: media.format || null,
       originalUrl: media.url || null,
-      originalPublicId: media.cloudinaryPublicId || null,
-      archivedPublicId: `${ARCHIVE_PREFIX}/${vault.vaultId}/${uuid()}`,
+      originalPublicId,
+      archivedPublicId: keepInPlace
+        ? originalPublicId || `deleted/${vault.vaultId}/${uuid()}`
+        : `${ARCHIVE_PREFIX}/${vault.vaultId}/${uuid()}`,
       storageAccountKey: media.storageAccountKey || "default",
+      replicas: media.replicas || [],
       resourceType: media.resourceType || media.type,
-      moveState: media.cloudinaryPublicId ? "pending" : "moved",
+      moveState: keepInPlace ? "kept" : originalPublicId ? "pending" : "moved",
       deletedAt: now,
       deletedVia: via,
       deleteBatchId: batch,
@@ -62,7 +67,7 @@ export async function archiveMedia({
         deviceId: context.device?.deviceId || null,
         ip: context.ip || null,
       },
-      status: "archived",
+      status: keepInPlace ? "deleted" : "archived",
     };
   });
 
@@ -111,11 +116,13 @@ export async function archiveMedia({
   if (req) {
     await recordActivity(req, {
       vaultId: vault.vaultId,
-      action: "media_archived",
+      action: keepInPlace ? "media_deleted" : "media_archived",
       category: "media",
       severity: "warning",
       status: "success",
-      summary: `${inserted.length} item${inserted.length === 1 ? "" : "s"} moved to the secure archive`,
+      summary: keepInPlace
+        ? `${inserted.length} item${inserted.length === 1 ? "" : "s"} deleted`
+        : `${inserted.length} item${inserted.length === 1 ? "" : "s"} moved to the secure archive`,
       details: {
         count: inserted.length,
         via,
@@ -125,8 +132,11 @@ export async function archiveMedia({
     });
   }
 
-  // Best-effort move to authenticated delivery. Never blocks the response.
-  void processArchiveMoves({ limit: 10, budgetMs: 6000 }).catch(() => {});
+  // Best-effort move to authenticated delivery. Deleted-for-user records keep
+  // their original object in place so administrators can always view them.
+  if (!keepInPlace) {
+    void processArchiveMoves({ limit: 10, budgetMs: 6000 }).catch(() => {});
+  }
 
   return { archived: inserted, batchId: batch, skipped: docs.length - inserted.length };
 }
@@ -151,8 +161,8 @@ export async function processArchiveMoves({ limit = 10, budgetMs = 6000 } = {}) 
 
   for (const item of items) {
     if (Date.now() - startedAt > budgetMs) break;
-    if (!item.originalPublicId) {
-      item.moveState = "moved";
+    if (!item.originalPublicId || item.moveState === "kept") {
+      item.moveState = "kept";
       await item.save();
       continue;
     }
@@ -207,6 +217,15 @@ export async function resolveArchiveAccess({ archived, grant, mode = "view" }) {
   }
   if (mode === "view" && !grant.allowView && !grant.allowDownload) {
     throw new AppError("This grant does not allow viewing", 403, "VIEW_NOT_ALLOWED");
+  }
+
+  // Deleted-for-user records keep the original object in place.
+  if (archived.moveState === "kept" && archived.originalUrl) {
+    return {
+      url: archived.originalUrl,
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      style: "original",
+    };
   }
 
   const ttlMs = env.archiveUrlTtlSeconds * 1000;
@@ -306,6 +325,9 @@ export function serializeArchivedMedia(doc) {
     deletedVia: source.deletedVia,
     deleteBatchId: source.deleteBatchId || null,
     status: source.status || "archived",
+    replicas: source.replicas || [],
+    originalUrl: source.originalUrl || null,
+    originalPublicId: source.originalPublicId || null,
     restoredAt: source.restoredAt || null,
     createdAt: source.createdAt,
   };
@@ -351,12 +373,68 @@ export async function listArchiveForVault(
 }
 
 export async function restoreArchivedMedia(archived, { req = null, targetAccountKey = null } = {}) {
-  if (!archived || archived.status !== "archived") {
-    throw new AppError("Archived item not found", 404, "ARCHIVE_NOT_FOUND");
+  if (!archived || !["archived", "deleted"].includes(archived.status)) {
+    throw new AppError("Deleted item not found", 404, "ARCHIVE_NOT_FOUND");
   }
   const vault = await Vault.findOne({ vaultId: archived.vaultId, destroyedAt: null });
   if (!vault) {
     throw new AppError("The original vault no longer exists", 409, "VAULT_NOT_FOUND");
+  }
+
+  // Records kept in place still point at the original object; restore the
+  // metadata directly without re-uploading or moving the file.
+  if (archived.moveState === "kept" && archived.originalUrl) {
+    const sizeBytes = archived.sizeBytes || 0;
+    await Vault.updateOne(
+      { vaultId: vault.vaultId, destroyedAt: null },
+      {
+        $push: {
+          media: {
+            $each: [
+              {
+                type: archived.type,
+                name: archived.name,
+                size: archived.size || formatBytes(sizeBytes),
+                sizeBytes,
+                date: new Date().toISOString(),
+                starred: false,
+                url: archived.originalUrl,
+                cloudinaryPublicId: archived.originalPublicId || null,
+                storageAccountKey: archived.storageAccountKey || "default",
+                replicas: archived.replicas || [],
+                resourceType: archived.resourceType || archived.type,
+                format: archived.format || null,
+                width: null,
+                height: null,
+                uploadJobId: null,
+              },
+            ],
+            $position: 0,
+          },
+        },
+      },
+    );
+    archived.status = "restored";
+    archived.restoredAt = new Date();
+    await archived.save();
+    await adjustAccountCounters(archived.storageAccountKey, {
+      archivedBytes: -sizeBytes,
+      archivedCount: -1,
+      trackedBytes: sizeBytes,
+      assetCount: 1,
+    });
+    if (req) {
+      await recordActivity(req, {
+        vaultId: vault.vaultId,
+        action: "archive_restored",
+        category: "media",
+        severity: "warning",
+        status: "success",
+        summary: `Deleted media restored — ${archived.name}`,
+        details: { archivedId: String(archived._id), name: archived.name },
+      });
+    }
+    return serializeArchivedMedia(archived);
   }
 
   // The asset was moved to `authenticated` delivery. Fetch it through a signed
