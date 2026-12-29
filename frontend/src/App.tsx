@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Routes, Route, useNavigate, useLocation, Navigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { VaultGridSkeleton } from '@/components/vault/Skeletons';
 import { HomeView } from '@/components/vault/HomeView';
 import { CreateVaultView } from '@/components/vault/CreateVaultView';
 import { AccessVaultView } from '@/components/vault/AccessVaultView';
@@ -125,6 +126,9 @@ export default function App() {
     if (session?.token) {
       setSession(id, session.token, session.expiresAt);
       setSessionToken(id, session.token);
+      if (password) {
+        await saveOfflineVerifier(id, password);
+      }
       if (session.vault) {
         upsertVault(session.vault);
         await db.saveVault(session.vault);
@@ -201,11 +205,8 @@ export default function App() {
 
   if (isLoading) {
     return (
-      <div className="flex h-dvh-app items-center justify-center bg-vault-bg text-vault-text">
-        <div className="flex flex-col items-center gap-4">
-          <div className="h-12 w-12 animate-spin rounded-full border-2 border-vault-accent border-t-transparent"></div>
-          <p className="text-sm font-medium uppercase tracking-widest opacity-50">Opening Vaults...</p>
-        </div>
+      <div className="flex h-dvh-app items-center justify-center bg-vault-bg">
+        <VaultGridSkeleton count={6} />
       </div>
     );
   }
