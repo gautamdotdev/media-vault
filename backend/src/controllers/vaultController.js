@@ -556,6 +556,10 @@ export const uploadMedia = asyncHandler(async (req, res) => {
     res.status(400);
     throw new Error("No media data provided");
   }
+  const folderIds = new Set((vault.folders || []).map((folder) => folder.folderId));
+  if (media.some((item) => item.folderId && !folderIds.has(item.folderId))) {
+    throw new AppError("Folder not found", 404, "FOLDER_NOT_FOUND");
+  }
 
   // Resolve the storage account bound to each uploaded public id. Jobs created
   // by the v2 pipeline record it; stale clients fall back to `default`.
@@ -814,6 +818,10 @@ export const deleteFolder = asyncHandler(async (req, res) => {
   for (const media of vault.media) {
     if (media.folderId === folderId) media.folderId = null;
   }
+  await UploadJob.updateMany(
+    { vaultId: vault.vaultId, folderId, status: { $nin: ["completed", "cancelled", "expired"] } },
+    { $set: { folderId: null } },
+  );
   await vault.save();
   res.json({ success: true, vault: normalizeVault(vault) });
 });
