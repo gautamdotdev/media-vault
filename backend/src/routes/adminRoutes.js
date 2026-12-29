@@ -4,11 +4,14 @@ import {
   cancelStorageMigration,
   cancelUploadJob,
   cleanupDb,
+  createManualBackup,
   createStorageAccount,
   destroyVault,
+  downloadBackup,
   getArchiveAccess,
   getArchiveItem,
   getAudit,
+  getBackups,
   getDbStats,
   getHealth,
   getOverview,
@@ -18,12 +21,16 @@ import {
   listArchive,
   listArchiveGrants,
   listArchiveRequests,
+  listDeletedMedia,
+  listDeletedVaults,
   listJobs,
   listMigrations,
   listVaults,
+  openVaultSession,
   pinVaultStorage,
   refreshStorageUsage,
   rejectArchiveRequest,
+  removeBackup,
   restoreArchiveItem,
   retireStorageAccount,
   revokeArchiveGrant,
@@ -55,6 +62,10 @@ import {
   adminArchiveRequestParams,
   adminArchiveRequestQuerySchema,
   adminAuditQuerySchema,
+  adminBackupCreateSchema,
+  adminBackupParams,
+  adminBackupQuerySchema,
+  adminDeletedMediaQuerySchema,
   adminGrantListQuerySchema,
   adminGrantParams,
   adminJobParams,
@@ -152,7 +163,18 @@ router.delete(
 
 // Vaults
 router.get("/vaults", validate({ query: adminVaultQuerySchema }), listVaults);
+router.get(
+  "/vaults/deleted",
+  validate({ query: adminVaultQuerySchema }),
+  listDeletedVaults,
+);
+router.get("/deleted-vaults", validate({ query: adminVaultQuerySchema }), listDeletedVaults);
 router.get("/vaults/:vaultId", validate({ params: adminVaultParams }), getVault);
+router.post(
+  "/vaults/:vaultId/open",
+  validate({ params: adminVaultParams }),
+  openVaultSession,
+);
 router.patch(
   "/vaults/:vaultId/pin",
   requireAdminReauth,
@@ -166,7 +188,12 @@ router.delete(
   destroyVault,
 );
 
-// Archive
+// Deleted media (includes legacy archived records) + archive compatibility
+router.get(
+  "/deleted-media",
+  validate({ query: adminDeletedMediaQuerySchema }),
+  listDeletedMedia,
+);
 router.get("/archive", validate({ query: adminArchiveQuerySchema }), listArchive);
 router.get(
   "/archive/:archivedId",
@@ -209,6 +236,26 @@ router.delete(
   requireAdminReauth,
   validate({ params: adminGrantParams }),
   revokeArchiveGrant,
+);
+
+// Manual backups
+router.get("/backups", validate({ query: adminBackupQuerySchema }), getBackups);
+router.post(
+  "/backups",
+  requireAdminReauth,
+  validate({ body: adminBackupCreateSchema }),
+  createManualBackup,
+);
+router.get(
+  "/backups/:backupId/download",
+  validate({ params: adminBackupParams }),
+  downloadBackup,
+);
+router.delete(
+  "/backups/:backupId",
+  requireAdminReauth,
+  validate({ params: adminBackupParams }),
+  removeBackup,
 );
 
 // Upload jobs + maintenance
