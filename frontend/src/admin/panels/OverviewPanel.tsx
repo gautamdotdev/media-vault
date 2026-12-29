@@ -2,12 +2,21 @@ import { useState } from "react";
 import {
   Activity,
   Archive,
+  CheckCircle2,
+  Clock,
   Database,
   HardDrive,
   Inbox,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  MoreHorizontal,
   RefreshCw,
-  Server,
+  ScrollText,
+  Settings,
+  ShieldAlert,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { adminApi } from "../adminApi";
 import { formatBytes, formatDate, formatRelative } from "../format";
@@ -17,7 +26,6 @@ import {
   AdminButton,
   AdminCard,
   AdminError,
-  AdminLoading,
   AdminStat,
   UsageBar,
   statusTone,
@@ -80,9 +88,14 @@ export function OverviewPanel() {
           sub={`${stats.counts.vaults} total · ${stats.counts.archivedVaults} destroyed`}
         />
         <AdminStat
-          label="Archived media"
-          value={stats.counts.archivedMedia}
-          sub={`${formatBytes(overview.archive.bytes)} retained`}
+          label="Trash items"
+          value={stats.trashItems}
+          sub={`${formatBytes(overview.deletedMedia.bytes)} retained`}
+        />
+        <AdminStat
+          label="Deleted media"
+          value={overview.deletedMedia.count}
+          sub={`${formatBytes(overview.deletedMedia.bytes)} · ${overview.deletedMedia.keptFiles} kept`}
         />
         <AdminStat
           label="Pending requests"
@@ -239,6 +252,27 @@ export function OverviewPanel() {
             <p className="flex items-start gap-2">
               <Server size={13} className="mt-0.5 flex-shrink-0" />
               {stats.counts.activityLogs} vault activity entries.
+            </p>
+          </div>
+        </AdminCard>
+
+        <AdminCard title="Vault destruction & trash" className="xl:col-span-1">
+          <div className="space-y-3 text-[11px] leading-relaxed text-vault-muted">
+            <p className="flex items-start gap-2">
+              <Trash2 size={13} className="mt-0.5 flex-shrink-0" />
+              <strong>Trash retention:</strong> 30 days. Items in Trash can be restored before permanent deletion. "Delete now" permanently removes items.
+            </p>
+            <p className="flex items-start gap-2">
+              <Trash2 size={13} className="mt-0.5 flex-shrink-0" />
+              <strong>Vaults scheduled for destruction:</strong> {overview.vaults.scheduledDestruction}
+            </p>
+            <p className="flex items-start gap-2">
+              <ShieldCheck size={13} className="mt-0.5 flex-shrink-0" />
+              <strong>Active vaults:</strong> {overview.vaults.active} of {overview.vaults.total}
+            </p>
+            <p className="flex items-start gap-2">
+              <HardDrive size={13} className="mt-0.5 flex-shrink-0" />
+              <strong>Deleted media kept for admins:</strong> {overview.deletedMedia.keptFiles} files preserved in administrator archive
             </p>
           </div>
         </AdminCard>
