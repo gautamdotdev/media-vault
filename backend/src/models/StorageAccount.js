@@ -38,11 +38,28 @@ const storageAccountSchema = new mongoose.Schema(
     key: { type: String, required: true, unique: true, index: true },
     label: { type: String, required: true, maxlength: 120 },
     source: { type: String, enum: ["env", "db"], required: true },
+    provider: {
+      type: String,
+      enum: ["cloudinary", "r2"],
+      default: "cloudinary",
+      index: true,
+    },
+    // Unique identifier across providers. For S3/R2 this is a stable synthetic
+    // identifier (provider:bucket:endpoint) because those providers have no
+    // cloud name.
     cloudName: { type: String, required: true, unique: true, index: true },
-    // Secrets are never selected unless explicitly asked for.
+    // Cloudinary secrets
     apiKeyEnc: { type: encryptedSecretSchema, select: false },
     apiSecretEnc: { type: encryptedSecretSchema, select: false },
     apiKeyLast4: { type: String, default: null },
+    // S3 / R2 configuration + secrets
+    bucket: { type: String, default: null },
+    region: { type: String, default: null },
+    endpoint: { type: String, default: null },
+    publicBaseUrl: { type: String, default: null },
+    accessKeyIdEnc: { type: encryptedSecretSchema, select: false },
+    secretAccessKeyEnc: { type: encryptedSecretSchema, select: false },
+    accessKeyLast4: { type: String, default: null },
     status: {
       type: String,
       enum: ["active", "readonly", "draining", "disabled"],
@@ -58,6 +75,8 @@ const storageAccountSchema = new mongoose.Schema(
     archivedBytes: { type: Number, default: 0 },
     archivedCount: { type: Number, default: 0 },
     supersededCount: { type: Number, default: 0 },
+    replicaBytes: { type: Number, default: 0 },
+    replicaCount: { type: Number, default: 0 },
     usageSnapshot: { type: usageSnapshotSchema, default: () => ({}) },
     health: { type: healthSchema, default: () => ({}) },
     createdBy: { type: String, default: null },
@@ -66,5 +85,6 @@ const storageAccountSchema = new mongoose.Schema(
 );
 
 storageAccountSchema.index({ status: 1, priority: 1 });
+storageAccountSchema.index({ provider: 1, status: 1 });
 
 export const StorageAccount = mongoose.model("StorageAccount", storageAccountSchema);
