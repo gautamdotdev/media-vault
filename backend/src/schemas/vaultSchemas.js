@@ -143,6 +143,7 @@ export const uploadSignatureSchema = z.object({
   fileName: z.string().min(1).max(500),
   fileSize: z.coerce.number().positive().max(500 * 1024 * 1024),
   resourceType: z.enum(["image", "video", "auto"]).optional(),
+  folderId: z.string().min(1).max(100).nullable().optional(),
 });
 
 export const chunkSignatureSchema = z.object({
