@@ -17,6 +17,7 @@ const mediaItemSchema = z.object({
   duration: z.string().max(50).optional(),
   cloudinaryPublicId: z.string().min(1).max(300).nullable().optional(),
   public_id: z.string().min(1).max(300).optional(),
+  folderId: z.string().max(100).nullable().optional(),
 });
 
 export const createVaultSchema = z.object({
@@ -24,6 +25,7 @@ export const createVaultSchema = z.object({
   password: z.string().min(8).max(200),
   description: z.string().max(500).optional(),
   biometricRequired: z.boolean().optional(),
+  recoveryEmail: z.string().email().max(200).nullable().optional(),
 });
 
 export const accessVaultSchema = z.object({
@@ -36,7 +38,45 @@ export const updateVaultSchema = z.object({
   description: z.string().max(500).optional(),
   password: z.string().min(8).max(200).optional(),
   themeColor: z.string().max(32).optional(),
+  recoveryEmail: z.string().email().max(200).nullable().optional(),
   media: z.array(mediaItemSchema).max(10000).optional(),
+});
+
+export const folderNameSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+});
+
+export const folderParams = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+  folderId: z.string().min(1).max(100),
+});
+
+export const moveMediaFolderSchema = z.object({
+  ids: z.array(z.string().min(1).max(100)).min(1).max(500),
+  folderId: z.string().min(1).max(100).nullable().optional(),
+});
+
+export const trashIdsSchema = z.object({
+  ids: z.array(z.string().min(1).max(100)).min(1).max(500),
+});
+
+export const recoveryEmailSchema = z.object({
+  recoveryEmail: z.string().email().max(200).nullable().or(z.literal("")),
+});
+
+export const recoveryRequestSchema = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+  email: z.string().email().max(200).optional(),
+});
+
+export const recoveryVerifySchema = z.object({
+  vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
+  code: z.string().min(4).max(20),
+  newPassword: z.string().min(8).max(200),
+});
+
+export const destructionScheduleSchema = z.object({
+  scheduledFor: z.string().max(64).nullable(),
 });
 
 export const uploadMediaSchema = z.object({
