@@ -12,7 +12,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { adminApi, type AdminMigration, type AdminStorageAccount } from "../adminApi";
+import {
+  adminApi,
+  type AdminMigration,
+  type AdminStorageAccount,
+  type StorageProvider,
+} from "../adminApi";
 import { useAdminConsole } from "../adminContext";
 import { formatBytes, formatDate, formatRelative } from "../format";
 import { adminErrorMessage, useAdminData } from "../useAdminData";
@@ -30,10 +35,17 @@ import {
 } from "../components/AdminUI";
 
 interface AddAccountForm {
+  provider: StorageProvider;
   label: string;
   cloudName: string;
   apiKey: string;
   apiSecret: string;
+  bucket: string;
+  region: string;
+  endpoint: string;
+  publicBaseUrl: string;
+  accessKeyId: string;
+  secretAccessKey: string;
   priority: string;
   weight: string;
   capacityBytes: string;
@@ -41,10 +53,17 @@ interface AddAccountForm {
 }
 
 const emptyAddForm: AddAccountForm = {
+  provider: "cloudinary",
   label: "",
   cloudName: "",
   apiKey: "",
   apiSecret: "",
+  bucket: "",
+  region: "auto",
+  endpoint: "",
+  publicBaseUrl: "",
+  accessKeyId: "",
+  secretAccessKey: "",
   priority: "100",
   weight: "1",
   capacityBytes: "",
@@ -106,16 +125,18 @@ export function StoragePanel() {
   const accounts = data?.storage.accounts ?? [];
   const migrations = data?.migrations ?? [];
 
-  const run = async (key: string, action: () => Promise<unknown>, success: string) => {
+  const run = async (key: string, action: () => Promise<unknown>, success: string): Promise<boolean> => {
     setBusy(key);
     setError(null);
     try {
       await action();
       notify(success, "success");
       await reload();
+      return true;
     } catch (actionError) {
       setError(adminErrorMessage(actionError));
       notify(adminErrorMessage(actionError), "error");
+      return false;
     } finally {
       setBusy(null);
     }
@@ -139,27 +160,48 @@ export function StoragePanel() {
 
   const createAccount = async (event: FormEvent) => {
     event.preventDefault();
-    if (!addForm.label.trim() || !addForm.cloudName.trim() || !addForm.apiKey.trim() || !addForm.apiSecret.trim()) {
-      setError("Label, cloud name, API key and API secret are required.");
+    const requiredFields =
+      addForm.provider === "cloudinary"
+        ? [addForm.label, addForm.cloudName, addForm.apiKey, addForm.apiSecret]
+        : [addForm.label, addForm.bucket, addForm.endpoint, addForm.accessKeyId, addForm.secretAccessKey];
+    if (requiredFields.some((value) => !value.trim())) {
+      setError(
+        addForm.provider === "cloudinary"
+          ? "Label, cloud name, API key and API secret are required."
+          : "Label, bucket, endpoint, access key ID and secret access key are required.",
+      );
       return;
     }
-    await run(
+    const created = await run(
       "create",
       () =>
         runDestructive(() =>
           adminApi.createAccount({
+            provider: addForm.provider,
             label: addForm.label.trim(),
-            cloudName: addForm.cloudName.trim(),
-            apiKey: addForm.apiKey.trim(),
-            apiSecret: addForm.apiSecret.trim(),
+            ...(addForm.provider === "cloudinary"
+              ? {
+                  cloudName: addForm.cloudName.trim(),
+                  apiKey: addForm.apiKey.trim(),
+                  apiSecret: addForm.apiSecret.trim(),
+                }
+              : {
+                  bucket: addForm.bucket.trim(),
+                  region: addForm.region.trim() || "auto",
+                  endpoint: addForm.endpoint.trim(),
+                  publicBaseUrl: addForm.publicBaseUrl.trim() || undefined,
+                  accessKeyId: addForm.accessKeyId.trim(),
+                  secretAccessKey: addForm.secretAccessKey.trim(),
+                }),
             priority: addForm.priority ? Number(addForm.priority) : undefined,
             weight: addForm.weight ? Number(addForm.weight) : undefined,
             capacityBytes: addForm.capacityBytes ? Number(addForm.capacityBytes) : null,
             maxFileBytes: addForm.maxFileBytes ? Number(addForm.maxFileBytes) : null,
           }),
         ),
-      "Storage account added",
+        `${addForm.provider === "r2" ? "Cloudflare R2" : "Cloudinary"} account added`,
     );
+    if (!created) return;
     setAddForm(emptyAddForm);
     setShowAdd(false);
   };
@@ -277,7 +319,7 @@ export function StoragePanel() {
         <div>
           <h1 className="text-sm font-semibold text-vault-text">Storage pool</h1>
           <p className="mt-0.5 text-[11px] text-vault-muted">
-            Multiple Cloudinary accounts with encrypted credentials. Secrets never leave the server.
+            Manage Cloudinary and Cloudflare R2 accounts. Credentials are encrypted and stay on the server.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -294,8 +336,8 @@ export function StoragePanel() {
 
       {showAdd && (
         <AdminCard
-          title="Add Cloudinary account"
-          description="Credentials are validated with Cloudinary and encrypted with AES-256-GCM before storage."
+          title={`Add ${addForm.provider === "r2" ? "Cloudflare R2" : "Cloudinary"} account`}
+          description="Credentials are tested and encrypted with AES-256-GCM before storage."
           actions={
             <AdminButton size="sm" variant="ghost" onClick={() => setShowAdd(false)}>
               <X size={13} /> Close
@@ -303,37 +345,117 @@ export function StoragePanel() {
           }
         >
           <form onSubmit={(event) => void createAccount(event)} className="grid gap-3 sm:grid-cols-2">
+            <AdminField label="Provider">
+              <AdminSelect
+                value={addForm.provider}
+                onChange={(event) => {
+                  const provider = event.target.value as StorageProvider;
+                  setAddForm({
+                    ...addForm,
+                    provider,
+                    cloudName: "",
+                    apiKey: "",
+                    apiSecret: "",
+                    bucket: "",
+                    region: "auto",
+                    endpoint: "",
+                    publicBaseUrl: "",
+                    accessKeyId: "",
+                    secretAccessKey: "",
+                  });
+                }}
+              >
+                <option value="cloudinary">Cloudinary</option>
+                <option value="r2">Cloudflare R2</option>
+              </AdminSelect>
+            </AdminField>
             <AdminField label="Label">
               <AdminInput
                 value={addForm.label}
                 onChange={(event) => setAddForm({ ...addForm, label: event.target.value })}
-                placeholder="Backup Cloudinary"
+                placeholder={addForm.provider === "r2" ? "Primary R2 bucket" : "Backup Cloudinary"}
               />
             </AdminField>
-            <AdminField label="Cloud name">
-              <AdminInput
-                value={addForm.cloudName}
-                onChange={(event) => setAddForm({ ...addForm, cloudName: event.target.value })}
-                placeholder="my-cloud"
-                spellCheck={false}
-              />
-            </AdminField>
-            <AdminField label="API key">
-              <AdminInput
-                value={addForm.apiKey}
-                onChange={(event) => setAddForm({ ...addForm, apiKey: event.target.value })}
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </AdminField>
-            <AdminField label="API secret">
-              <AdminInput
-                type="password"
-                value={addForm.apiSecret}
-                onChange={(event) => setAddForm({ ...addForm, apiSecret: event.target.value })}
-                autoComplete="new-password"
-              />
-            </AdminField>
+            {addForm.provider === "cloudinary" ? (
+              <>
+                <AdminField label="Cloud name">
+                  <AdminInput
+                    value={addForm.cloudName}
+                    onChange={(event) => setAddForm({ ...addForm, cloudName: event.target.value })}
+                    placeholder="my-cloud"
+                    spellCheck={false}
+                  />
+                </AdminField>
+                <AdminField label="API key">
+                  <AdminInput
+                    value={addForm.apiKey}
+                    onChange={(event) => setAddForm({ ...addForm, apiKey: event.target.value })}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </AdminField>
+                <AdminField label="API secret">
+                  <AdminInput
+                    type="password"
+                    value={addForm.apiSecret}
+                    onChange={(event) => setAddForm({ ...addForm, apiSecret: event.target.value })}
+                    autoComplete="new-password"
+                  />
+                </AdminField>
+              </>
+            ) : (
+              <>
+                <AdminField label="Bucket name">
+                  <AdminInput
+                    value={addForm.bucket}
+                    onChange={(event) => setAddForm({ ...addForm, bucket: event.target.value })}
+                    placeholder="my-media-bucket"
+                    spellCheck={false}
+                  />
+                </AdminField>
+                <AdminField label="S3 API endpoint" hint="Use the endpoint shown in your Cloudflare R2 bucket settings.">
+                  <AdminInput
+                    type="url"
+                    value={addForm.endpoint}
+                    onChange={(event) => setAddForm({ ...addForm, endpoint: event.target.value })}
+                    placeholder="https://<account-id>.r2.cloudflarestorage.com"
+                    spellCheck={false}
+                  />
+                </AdminField>
+                <AdminField label="Access key ID">
+                  <AdminInput
+                    value={addForm.accessKeyId}
+                    onChange={(event) => setAddForm({ ...addForm, accessKeyId: event.target.value })}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </AdminField>
+                <AdminField label="Secret access key">
+                  <AdminInput
+                    type="password"
+                    value={addForm.secretAccessKey}
+                    onChange={(event) => setAddForm({ ...addForm, secretAccessKey: event.target.value })}
+                    autoComplete="new-password"
+                  />
+                </AdminField>
+                <AdminField label="Region" hint="Cloudflare R2 uses auto.">
+                  <AdminInput
+                    value={addForm.region}
+                    onChange={(event) => setAddForm({ ...addForm, region: event.target.value })}
+                    placeholder="auto"
+                  />
+                </AdminField>
+                <AdminField label="Public base URL (optional)">
+                  <AdminInput
+                    type="url"
+                    value={addForm.publicBaseUrl}
+                    onChange={(event) => setAddForm({ ...addForm, publicBaseUrl: event.target.value })}
+                    placeholder="https://media.example.com"
+                    spellCheck={false}
+                  />
+                </AdminField>
+              </>
+            )}
             <AdminField label="Priority" hint="Lower numbers are preferred.">
               <AdminInput
                 type="number"
@@ -442,15 +564,21 @@ export function StoragePanel() {
                 <div className="min-w-0">
                   <p className="truncate text-xs font-medium text-vault-text">{account.label}</p>
                   <p className="text-[10px] text-vault-muted">
-                    {account.cloudName} · <span className="font-mono">{account.key}</span> · {account.source}
+                    {account.provider === "r2"
+                      ? `Cloudflare R2 · ${account.bucket || "bucket unavailable"}`
+                      : `Cloudinary · ${account.cloudName}`}
+                    {" · "}<span className="font-mono">{account.key}</span> · {account.source}
                   </p>
                 </div>
                 <AdminBadge tone={statusTone(account.status)}>{account.status}</AdminBadge>
                 <AdminBadge tone={statusTone(account.health?.state || "unknown")}>
                   {account.health?.state || "unknown"}
                 </AdminBadge>
-                {account.apiKeyLast4 && (
-                  <span className="text-[10px] text-vault-muted">key …{account.apiKeyLast4}</span>
+                {(account.provider === "r2" ? account.accessKeyLast4 : account.apiKeyLast4) && (
+                  <span className="text-[10px] text-vault-muted">
+                    {account.provider === "r2" ? "access key" : "key"} …
+                    {account.provider === "r2" ? account.accessKeyLast4 : account.apiKeyLast4}
+                  </span>
                 )}
                 <div className="ml-auto flex flex-wrap items-center gap-1.5">
                   <AdminButton
