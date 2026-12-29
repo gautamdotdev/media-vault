@@ -7,6 +7,7 @@ import { StorageAccount } from "../models/StorageAccount.js";
 import { StorageMigration } from "../models/StorageMigration.js";
 import { UploadJob } from "../models/UploadJob.js";
 import { Vault } from "../models/Vault.js";
+import { Backup } from "../models/Backup.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { AppError } from "../utils/errors.js";
 import { escapeRegex } from "../utils/activityLog.js";
@@ -42,6 +43,15 @@ import { cancelJob, serializeJob } from "../services/uploadJobService.js";
 import { sweep } from "../services/sweeper.js";
 import { getDatabaseStats, cleanupEphemeralData } from "../services/dbStatsService.js";
 import { listAdminAudit, recordAdminAudit } from "../services/adminAuditService.js";
+import { destroyVaultInternal } from "../services/vaultDestructionService.js";
+import {
+  createBackup,
+  deleteBackup,
+  getBackup,
+  listBackups,
+} from "../services/backupService.js";
+import { createVaultToken } from "../utils/session.js";
+import { normalizeVault } from "../utils/vault.js";
 
 function pagination(query) {
   const page = Math.max(Number(query.page) || 1, 1);
@@ -81,10 +91,16 @@ function serializeAdminVault(vault, archived = null) {
     storageAccountKey: vault.storageAccountKey || null,
     storagePin: vault.storagePin || null,
     mediaCount: (vault.media || []).length,
+    activeMediaCount: (vault.media || []).filter((item) => !item.trashedAt).length,
+    trashCount: (vault.media || []).filter((item) => item.trashedAt).length,
     mediaBytes,
     mediaSize: formatBytes(mediaBytes),
     archivedCount: archived?.count || 0,
     archivedBytes: archived?.bytes || 0,
+    deletedCount: archived?.count || 0,
+    deletedBytes: archived?.bytes || 0,
+    recoveryEmail: vault.recoveryEmail || null,
+    scheduledDestroyAt: vault.scheduledDestroyAt || null,
     biometricRequired: Boolean(vault.security?.biometricRequired),
   };
 }
@@ -92,7 +108,7 @@ function serializeAdminVault(vault, archived = null) {
 async function archivedTotalsByVault(vaultIds) {
   if (!vaultIds.length) return new Map();
   const rows = await ArchivedMedia.aggregate([
-    { $match: { vaultId: { $in: vaultIds }, status: "archived" } },
+    { $match: { vaultId: { $in: vaultIds }, status: { $in: ["archived", "deleted"] } } },
     {
       $group: {
         _id: "$vaultId",
@@ -107,28 +123,87 @@ async function archivedTotalsByVault(vaultIds) {
 // ---------------------------------------------------------------- overview
 
 export const getOverview = asyncHandler(async (_req, res) => {
-  const [accounts, stats, archiveTotals, recentAudit, jobCounts, pendingRequests] =
-    await Promise.all([
-      listAccounts(),
-      getDatabaseStats(),
-      ArchivedMedia.aggregate([
-        { $match: { status: "archived" } },
-        {
-          $group: {
-            _id: null,
-            count: { $sum: 1 },
-            bytes: { $sum: "$sizeBytes" },
-            pendingMoves: {
-              $sum: { $cond: [{ $in: ["$moveState", ["pending", "failed"]] }, 1, 0] },
+  const [
+    accounts,
+    stats,
+    archiveTotals,
+    deletedTotals,
+    recentAudit,
+    jobCounts,
+    pendingRequests,
+    vaultCounts,
+    backupCount,
+    latestBackup,
+  ] = await Promise.all([
+    listAccounts(),
+    getDatabaseStats(),
+    ArchivedMedia.aggregate([
+      { $match: { status: "archived" } },
+      {
+        $group: {
+          _id: null,
+          count: { $sum: 1 },
+          bytes: { $sum: "$sizeBytes" },
+          pendingMoves: {
+            $sum: { $cond: [{ $in: ["$moveState", ["pending", "failed"]] }, 1, 0] },
+          },
+        },
+      },
+    ]),
+    ArchivedMedia.aggregate([
+      { $match: { status: { $in: ["archived", "deleted"] } } },
+      {
+        $group: {
+          _id: null,
+          count: { $sum: 1 },
+          bytes: { $sum: "$sizeBytes" },
+          kept: { $sum: { $cond: [{ $eq: ["$moveState", "kept"] }, 1, 0] } },
+        },
+      },
+    ]),
+    listAdminAudit({ page: 1, limit: 8 }),
+    UploadJob.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
+    ArchiveRequest.countDocuments({ status: "pending" }),
+    Vault.aggregate([
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          active: { $sum: { $cond: [{ $eq: ["$destroyedAt", null] }, 1, 0] } },
+          destroyed: { $sum: { $cond: [{ $ne: ["$destroyedAt", null] }, 1, 0] } },
+          scheduledDestruction: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$destroyedAt", null] },
+                    { $ne: ["$scheduledDestroyAt", null] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+          trashItems: {
+            $sum: {
+              $size: {
+                $filter: {
+                  input: { $ifNull: ["$media", []] },
+                  as: "item",
+                  cond: { $ne: ["$$item.trashedAt", null] },
+                },
+              },
             },
           },
         },
-      ]),
-      listAdminAudit({ page: 1, limit: 8 }),
-      UploadJob.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
-      ArchiveRequest.countDocuments({ status: "pending" }),
-    ]);
+      },
+    ]),
+    Backup.countDocuments(),
+    Backup.findOne().sort({ createdAt: -1 }).select("backupId status completedAt createdAt").lean(),
+  ]);
 
+  const vaultRow = vaultCounts[0] || {};
   res.json({
     success: true,
     overview: {
@@ -139,6 +214,22 @@ export const getOverview = asyncHandler(async (_req, res) => {
         bytes: archiveTotals[0]?.bytes || 0,
         pendingMoves: archiveTotals[0]?.pendingMoves || 0,
         pendingRequests,
+      },
+      deletedMedia: {
+        count: deletedTotals[0]?.count || 0,
+        bytes: deletedTotals[0]?.bytes || 0,
+        keptFiles: deletedTotals[0]?.kept || 0,
+      },
+      vaults: {
+        total: vaultRow.total || 0,
+        active: vaultRow.active || 0,
+        destroyed: vaultRow.destroyed || 0,
+        scheduledDestruction: vaultRow.scheduledDestruction || 0,
+        trashItems: vaultRow.trashItems || 0,
+      },
+      backups: {
+        count: backupCount || 0,
+        latest: latestBackup || null,
       },
       jobs: Object.fromEntries(jobCounts.map((row) => [row._id, row.count])),
       recentAudit: recentAudit.logs,
@@ -163,6 +254,9 @@ export const getStorageAccounts = asyncHandler(async (_req, res) => {
       strategy: settings.strategy,
       fillThresholdPct: settings.fillThresholdPct,
       defaultAcceptingUploads: settings.defaultAcceptingUploads,
+      replicationEnabled: Boolean(settings.replicationEnabled),
+      replicationCopies: settings.replicationCopies || 2,
+      replicationTargetKeys: settings.replicationTargetKeys || [],
     },
   });
 });
@@ -172,7 +266,7 @@ export const createStorageAccount = asyncHandler(async (req, res) => {
   await recordAdminAudit(req, {
     action: "storage_account_created",
     target: { type: "storage-account", id: account.key },
-    details: { label: account.label, cloudName: account.cloudName },
+    details: { label: account.label, provider: account.provider, cloudName: account.cloudName },
   });
   res.status(201).json({ success: true, account });
 });
@@ -225,6 +319,9 @@ export const getStorageSettings = asyncHandler(async (_req, res) => {
       fillThresholdPct: settings.fillThresholdPct,
       defaultAcceptingUploads: settings.defaultAcceptingUploads,
       roundRobinCursor: settings.roundRobinCursor,
+      replicationEnabled: Boolean(settings.replicationEnabled),
+      replicationCopies: settings.replicationCopies || 2,
+      replicationTargetKeys: settings.replicationTargetKeys || [],
     },
   });
 });
@@ -233,6 +330,17 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
   const settings = await getStorageSettingsDoc();
   for (const field of ["strategy", "fillThresholdPct", "defaultAcceptingUploads"]) {
     if (req.body[field] !== undefined) settings[field] = req.body[field];
+  }
+  if (req.body.replicationEnabled !== undefined) {
+    settings.replicationEnabled = Boolean(req.body.replicationEnabled);
+  }
+  if (req.body.replicationCopies !== undefined) {
+    settings.replicationCopies = Math.min(Math.max(Number(req.body.replicationCopies) || 2, 1), 5);
+  }
+  if (req.body.replicationTargetKeys !== undefined) {
+    settings.replicationTargetKeys = Array.isArray(req.body.replicationTargetKeys)
+      ? req.body.replicationTargetKeys.map(String)
+      : [];
   }
   await settings.save();
   invalidateReservedCache();
@@ -247,6 +355,9 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
       fillThresholdPct: settings.fillThresholdPct,
       defaultAcceptingUploads: settings.defaultAcceptingUploads,
       roundRobinCursor: settings.roundRobinCursor,
+      replicationEnabled: Boolean(settings.replicationEnabled),
+      replicationCopies: settings.replicationCopies || 2,
+      replicationTargetKeys: settings.replicationTargetKeys || [],
     },
   });
 });
@@ -331,7 +442,7 @@ export const listVaults = asyncHandler(async (req, res) => {
   const { page, limit, skip } = pagination(query);
   const filter = {};
   if (query.status === "active") filter.destroyedAt = null;
-  else if (query.status === "destroyed") filter.destroyedAt = { $ne: null };
+  else if (query.status === "destroyed" || query.status === "deleted") filter.destroyedAt = { $ne: null };
   if (query.search) {
     const pattern = new RegExp(escapeRegex(query.search), "i");
     filter.$or = [{ vaultId: pattern }, { name: pattern }];
@@ -393,50 +504,12 @@ export const destroyVault = asyncHandler(async (req, res) => {
   if (vault.destroyedAt) throw new AppError("Vault is already destroyed", 409, "VAULT_DESTROYED");
 
   const mediaCount = vault.media.length;
-  if (mediaCount) {
-    await archiveMedia({
-      vault,
-      mediaItems: [...vault.media],
-      via: "admin",
-      req,
-    });
-  }
-
-  await UploadJob.updateMany(
-    {
-      vaultId: vault.vaultId,
-      status: { $in: ["created", "uploading", "retrying", "stalled", "uploaded", "finalizing"] },
-    },
-    {
-      $set: {
-        status: "cancelled",
-        lastError: {
-          code: "VAULT_DESTROYED",
-          message: "Vault destroyed by an administrator",
-          retryable: false,
-          at: new Date(),
-        },
-      },
-    },
-  );
-  await BiometricCredential.updateMany(
-    { vaultId: vault.vaultId, disabledAt: null },
-    { $set: { disabledAt: new Date() } },
-  );
-
-  vault.media = [];
-  vault.shareEnabled = false;
-  vault.shareConfig = { type: "full", sharedIds: [] };
-  vault.destroyedAt = new Date();
-  vault.destroyedReason = "admin_destroyed";
-  vault.security = {
-    ...(vault.security || {}),
-    biometricRequired: false,
-    recoveryCodeHashes: [],
-    lockedUntil: null,
-    failedAttempts: 0,
-  };
-  await vault.save();
+  await destroyVaultInternal({
+    vault,
+    via: "admin",
+    reason: "admin_destroyed",
+    req,
+  });
 
   await recordAdminAudit(req, {
     action: "vault_destroyed",
@@ -444,19 +517,52 @@ export const destroyVault = asyncHandler(async (req, res) => {
     details: { mediaCount, name: vault.name },
   });
 
-  res.json({ success: true, message: "Vault destroyed; its media remains in the archive" });
+  res.json({
+    success: true,
+    message: "Vault destroyed; deleted media is retained for administrators",
+  });
+});
+
+export const listDeletedVaults = asyncHandler(async (req, res) => {
+  const query = { ...(req.validatedQuery ?? req.query ?? {}), status: "destroyed" };
+  req.validatedQuery = query;
+  req.query = query;
+  return listVaults(req, res);
+});
+
+export const openVaultSession = asyncHandler(async (req, res) => {
+  const vault = await Vault.findOne({ vaultId: req.params.vaultId });
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  if (vault.destroyedAt) {
+    throw new AppError("Destroyed vaults cannot be opened", 409, "VAULT_DESTROYED");
+  }
+  const session = await createVaultToken(vault.vaultId, {
+    purpose: "session",
+    amr: ["pwd", "admin_access"],
+  });
+  await recordAdminAudit(req, {
+    action: "admin_vault_opened",
+    target: { type: "vault", id: vault.vaultId },
+    details: { name: vault.name },
+  });
+  res.json({
+    success: true,
+    vault: normalizeVault(vault),
+    token: session.token,
+    expiresAt: session.expiresAt,
+  });
 });
 
 // ----------------------------------------------------------------- archive
 
-export const listArchive = asyncHandler(async (req, res) => {
-  const query = req.validatedQuery ?? req.query;
+function archiveListResponse({ query, req, res, defaultFilter }) {
   const { page, limit, skip } = pagination(query);
-  const filter = {};
+  const filter = defaultFilter || {};
   if (query.vaultId) filter.vaultId = query.vaultId;
   if (query.status && query.status !== "all") filter.status = query.status;
-  else if (!query.status) filter.status = "archived";
+  else if (!query.status && !defaultFilter) filter.status = "archived";
   if (query.moveState && query.moveState !== "all") filter.moveState = query.moveState;
+  if (query.deletedVia && query.deletedVia !== "all") filter.deletedVia = query.deletedVia;
   if (query.search) filter.name = new RegExp(escapeRegex(query.search), "i");
 
   const sort =
@@ -466,16 +572,89 @@ export const listArchive = asyncHandler(async (req, res) => {
         ? { sizeBytes: -1 }
         : { deletedAt: -1 };
 
-  const [items, total] = await Promise.all([
+  return Promise.all([
     ArchivedMedia.find(filter).sort(sort).skip(skip).limit(limit),
     ArchivedMedia.countDocuments(filter),
-  ]);
+  ]).then(([items, total]) => {
+    res.json({
+      success: true,
+      items: items.map(serializeArchivedMedia),
+      ...pageResult(items, total, page, limit),
+    });
+  });
+}
 
+export const listArchive = asyncHandler(async (req, res) => {
+  const query = req.validatedQuery ?? req.query;
+  const defaultFilter =
+    query.status === "all"
+      ? { status: { $in: ["archived", "deleted"] } }
+      : null;
+  return archiveListResponse({ query, req, res, defaultFilter });
+});
+
+export const listDeletedMedia = asyncHandler(async (req, res) => {
+  const query = req.validatedQuery ?? req.query;
+  const defaultFilter =
+    query.status === "all"
+      ? { status: { $in: ["archived", "deleted", "restored"] } }
+      : { status: { $in: ["archived", "deleted"] } };
+  return archiveListResponse({ query, req, res, defaultFilter });
+});
+
+// ---------------------------------------------------------------- backups
+
+export const getBackups = asyncHandler(async (req, res) => {
+  const query = req.validatedQuery ?? req.query;
+  const result = await listBackups({ page: query.page, limit: query.limit });
+  res.json({ success: true, ...result });
+});
+
+export const createManualBackup = asyncHandler(async (req, res) => {
+  const backup = await createBackup({
+    note: req.body?.note || "",
+    createdBy: req.admin.vaultId,
+  });
+  await recordAdminAudit(req, {
+    action: "manual_backup_created",
+    target: { type: "backup", id: backup.backupId },
+    details: {
+      note: backup.note,
+      vaultCount: backup.vaultCount,
+      mediaCount: backup.mediaCount,
+      sizeBytes: backup.sizeBytes,
+    },
+  });
+  res.status(201).json({ success: true, backup });
+});
+
+export const downloadBackup = asyncHandler(async (req, res) => {
+  const backup = await getBackup(req.params.backupId, { includePayload: true });
+  if (!backup) throw new AppError("Backup not found", 404, "BACKUP_NOT_FOUND");
+  await recordAdminAudit(req, {
+    action: "manual_backup_downloaded",
+    target: { type: "backup", id: backup.backupId },
+  });
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="media-vault-backup-${backup.backupId}.json"`,
+  );
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.json({
     success: true,
-    items: items.map(serializeArchivedMedia),
-    ...pageResult(items, total, page, limit),
+    exportedAt: new Date().toISOString(),
+    ...backup,
   });
+});
+
+export const removeBackup = asyncHandler(async (req, res) => {
+  const deleted = await deleteBackup(req.params.backupId);
+  if (!deleted) throw new AppError("Backup not found", 404, "BACKUP_NOT_FOUND");
+  await recordAdminAudit(req, {
+    action: "manual_backup_deleted",
+    target: { type: "backup", id: req.params.backupId },
+  });
+  res.json({ success: true });
 });
 
 export const getArchiveItem = asyncHandler(async (req, res) => {
