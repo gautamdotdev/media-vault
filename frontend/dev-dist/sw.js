@@ -67,7 +67,7 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-ca84f546'], (function (workbox) { 'use strict';
+define(['./workbox-3e38a4aa'], (function (workbox) { 'use strict';
 
   self.skipWaiting();
   workbox.clientsClaim();
@@ -82,12 +82,15 @@ define(['./workbox-ca84f546'], (function (workbox) { 'use strict';
     "revision": "3ca0b8505b4bec776b69afdba2768812"
   }, {
     "url": "index.html",
-    "revision": "0.kkar7thts74"
+    "revision": "0.39jfk2rqu9"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
-    allowlist: [/^\/$/]
+    allowlist: [/^\/$/],
+    denylist: [/^\/admin/]
   }));
+  workbox.registerRoute(/^https:\/\/res\.cloudinary\.com\/[^/]+\/(?:image|video|raw)\/authenticated\//i, new workbox.NetworkOnly(), 'GET');
+  workbox.registerRoute(/^https:\/\/res\.cloudinary\.com\/[^/]+\/(?:image|video|raw)\/download(?:[?#]|$)/i, new workbox.NetworkOnly(), 'GET');
   workbox.registerRoute(/^https:\/\/res\.cloudinary\.com\/.*/i, new workbox.CacheFirst({
     "cacheName": "media-vault-cloudinary",
     plugins: [new workbox.ExpirationPlugin({
