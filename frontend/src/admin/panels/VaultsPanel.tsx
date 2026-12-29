@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import {
   Archive,
   ChevronRight,
+  Folder,
   HardDrive,
   Loader2,
   RefreshCw,
   Search,
   ShieldOff,
+  Trash2,
   UserRound,
   X,
 } from "lucide-react";
@@ -15,6 +17,7 @@ import { adminApi, type AdminStorageAccount, type AdminVault } from "../adminApi
 import { useAdminConsole } from "../adminContext";
 import { formatBytes, formatDate, formatRelative, shortId } from "../format";
 import { adminErrorMessage, useAdminData } from "../useAdminData";
+import { persistOpenedVaultSession } from "@/lib/openAdminVault";
 import {
   AdminBadge,
   AdminButton,
@@ -116,6 +119,24 @@ export function VaultsPanel() {
     }
   };
 
+  const openVault = async (vaultId: string) => {
+    setBusy("open");
+    setActionError(null);
+    try {
+      const result = await adminApi.openVault(vaultId);
+      if (!result.token || !result.expiresAt || !result.vault) {
+        throw new Error("Vault session could not be opened");
+      }
+      await persistOpenedVaultSession(result);
+      notify("Vault session opened", "success");
+      window.location.assign(`/vault/${result.vault.id}`);
+    } catch (openError) {
+      setActionError(adminErrorMessage(openError));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const accounts = data?.accounts ?? [];
   const vaults = data?.vaults ?? [];
 
@@ -205,6 +226,11 @@ export function VaultsPanel() {
                     <span>{formatDate(vault.createdAt)}</span>
                     {vault.shareEnabled && <span className="text-vault-warning">shared</span>}
                     {vault.biometricRequired && <span>biometric</span>}
+                    {vault.trashCount > 0 && (
+                      <span className="text-vault-danger">
+                        +{vault.trashCount} trash
+                      </span>
+                    )}
                   </div>
                 </button>
               ))}
@@ -264,6 +290,15 @@ export function VaultsPanel() {
                           biometric
                         </AdminBadge>
                       )}
+                      {vault.destroyedAt || vault.trashCount > 0 ? null : (
+                        <AdminButton
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void openVault(vault.vaultId)}
+                        >
+                          <HardDrive size={13} /> Open
+                        </AdminButton>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-vault-muted">{formatDate(vault.createdAt)}</td>
                     <td className="px-3 py-2.5 text-vault-muted">
@@ -316,6 +351,7 @@ export function VaultsPanel() {
               onDestroy={() => void destroy()}
               destroyBusy={busy === "destroy"}
               actionError={actionError}
+              openVault={() => void openVault(selectedId)}
             />
           ) : null}
         </AdminCard>
@@ -340,6 +376,7 @@ function VaultDetail({
   onDestroy,
   destroyBusy,
   actionError,
+  openVault,
 }: {
   vault: AdminVault;
   grant: ArchiveGrant | null;
@@ -356,6 +393,7 @@ function VaultDetail({
   onDestroy: () => void;
   destroyBusy: boolean;
   actionError: string | null;
+  openVault: () => void;
 }) {
   return (
     <div className="space-y-4">
@@ -363,7 +401,8 @@ function VaultDetail({
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <DetailStat label="Media" value={`${vault.mediaCount} · ${vault.mediaSize}`} />
-        <DetailStat label="Archived" value={`${vault.archivedCount} · ${formatBytes(vault.archivedBytes)}`} />
+        <DetailStat label="Active media" value={`${vault.activeMediaCount ?? 0}`} />
+        <DetailStat label="Trash" value={`${vault.trashCount ?? 0}`} />
         <DetailStat label="Created" value={formatDate(vault.createdAt)} />
         <DetailStat label="Updated" value={formatRelative(vault.updatedAt)} />
       </div>
@@ -408,6 +447,17 @@ function VaultDetail({
               <span>no archive grant</span>
             )}
           </div>
+          {vault.recoveryEmail && (
+            <p className="mt-2 text-[10px] text-vault-muted">
+              <Mail size={12} className="mt-0.5 flex-shrink-0" /> Recovery email: {vault.recoveryEmail}
+            </p>
+          )}
+          {vault.scheduledDestroyAt && (
+            <p className="mt-2 text-[10px] text-vault-warning">
+              <Clock size={12} className="mt-0.5 flex-shrink-0" /> Scheduled destruction:
+              {formatDate(vault.scheduledDestroyAt)}
+            </p>
+          )}
           {vault.destroyedAt && (
             <p className="mt-2 text-[10px] text-vault-danger">
               Destroyed {formatDate(vault.destroyedAt)} · {vault.destroyedReason || "no reason"}
@@ -435,9 +485,19 @@ function VaultDetail({
             ))}
           </div>
         )}
+        {vault.destroyedAt ? null : (
+          <AdminButton
+            size="sm"
+            variant="ghost"
+            onClick={() => void openVault(vault.vaultId)}
+            className="mt-2"
+          >
+            <HardDrive size={13} /> Open vault
+          </AdminButton>
+        )}
       </div>
 
-      {!vault.destroyedAt && (
+      {vault.destroyedAt && (
         <div className="border border-vault-danger/30 p-3">
           <div className="flex flex-wrap items-center gap-2">
             <ShieldOff size={14} className="text-vault-danger" />
