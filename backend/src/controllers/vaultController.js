@@ -1,9 +1,18 @@
 import { Vault } from "../models/Vault.js";
+import { ActivityLog } from "../models/ActivityLog.js";
 import { BiometricCredential } from "../models/BiometricCredential.js";
 import { UploadJob } from "../models/UploadJob.js";
-import { ActivityLog } from "../models/ActivityLog.js";
-import { archiveMedia } from "../services/archiveService.js";
+import {
+  listTrash,
+  permanentlyDeleteMedia,
+  restoreTrash,
+  trashMedia,
+} from "../services/trashService.js";
+import { destroyVaultInternal } from "../services/vaultDestructionService.js";
+import { isEmailConfigured, sendRecoveryCodeEmail } from "../services/emailService.js";
+import { env } from "../config/config.js";
 import { adjustAccountCounters } from "../services/storageAccountService.js";
+import { nanoid } from "../utils/id.js";
 import {
   escapeRegex,
   normalizeActivityLog,
@@ -20,6 +29,7 @@ import {
   activeVaultExists,
   mediaToClient,
 } from "../utils/vault.js";
+import { AppError } from "../utils/errors.js";
 import { parseSizeToBytes } from "../utils/id.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { createVaultToken } from "../utils/session.js";
@@ -94,7 +104,7 @@ export const getVaults = asyncHandler(async (req, res) => {
 // @desc    Create a new vault
 // @route   POST /api/vaults
 export const createVault = asyncHandler(async (req, res) => {
-  const { name, password, description = "", biometricRequired = false } = req.body;
+  const { name, password, description = "", biometricRequired = false, recoveryEmail = null } = req.body;
 
   if (!name || !password) {
     res.status(400);
@@ -118,6 +128,7 @@ export const createVault = asyncHandler(async (req, res) => {
     password: passwordHash,
     themeColor: "#ffffff",
     media: [],
+    recoveryEmail: recoveryEmail ? String(recoveryEmail).trim().toLowerCase() : null,
     status: biometricRequired ? "pending" : "active",
     pendingExpiresAt: biometricRequired ? new Date(Date.now() + BIOMETRIC_SETUP_MS) : null,
     security: {
@@ -322,7 +333,7 @@ export const getVaultMedia = asyncHandler(async (req, res) => {
     throw new Error("Vault not found");
   }
 
-  let media = [...vault.media];
+  let media = vault.media.filter((m) => !m.trashedAt);
 
   // Apply filter
   if (filter === 'images') media = media.filter(m => m.type === 'image');
@@ -386,7 +397,7 @@ export const getSharedVaultMedia = asyncHandler(async (req, res) => {
     throw new Error("Shared vault not found or link expired");
   }
 
-  let media = [...vault.media];
+  let media = vault.media.filter((m) => !m.trashedAt);
 
   // If share type is 'selected', only show media in sharedIds
   if (vault.shareConfig?.type === 'selected' && Array.isArray(vault.shareConfig.sharedIds)) {
@@ -429,7 +440,7 @@ export const getSharedVaultMedia = asyncHandler(async (req, res) => {
 // @route   PUT /api/vaults/:vaultId
 export const updateVault = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
-  const { name, description, password, themeColor, media } = req.body;
+  const { name, description, password, themeColor, media, recoveryEmail } = req.body;
 
   const vault = await findActiveVault(vaultId);
   if (!vault) {
@@ -456,6 +467,19 @@ export const updateVault = asyncHandler(async (req, res) => {
     if (themeColor !== vault.themeColor) changedFields.push("themeColor");
     vault.themeColor = themeColor;
   }
+  if (recoveryEmail !== undefined) {
+    const nextEmail = recoveryEmail ? String(recoveryEmail).trim().toLowerCase() : null;
+    if (nextEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+      res.status(400);
+      throw new Error("Enter a valid recovery email address");
+    }
+    if (nextEmail !== (vault.recoveryEmail || null)) {
+      changedFields.push("recoveryEmail");
+      vault.recoveryEmail = nextEmail;
+      vault.recoveryTokenHash = null;
+      vault.recoveryTokenExpiresAt = null;
+    }
+  }
 
   if (Array.isArray(media)) {
     const newMediaIds = new Set(media.map((m) => m.id));
@@ -473,7 +497,7 @@ export const updateVault = asyncHandler(async (req, res) => {
         starred: m.starred,
         url: m.url,
         duration: m.duration,
-        cloudinaryPublicId: m.cloudinaryPublicId,
+        cloudinaryPublicId: m.cloudinaryPublicId ?? existing?.cloudinaryPublicId ?? null,
         storageAccountKey: existing?.storageAccountKey || "default",
         resourceType: existing?.resourceType || m.type,
         format: existing?.format || null,
@@ -481,6 +505,11 @@ export const updateVault = asyncHandler(async (req, res) => {
         height: existing?.height ?? null,
         uploadJobId: existing?.uploadJobId || null,
         migratedFrom: existing?.migratedFrom || null,
+        folderId: m.folderId ?? existing?.folderId ?? null,
+        replicas: existing?.replicas || [],
+        trashedAt: existing?.trashedAt || null,
+        trashExpiresAt: existing?.trashExpiresAt || null,
+        trashPreviousFolderId: existing?.trashPreviousFolderId || null,
       };
     });
 
@@ -564,6 +593,7 @@ export const uploadMedia = asyncHandler(async (req, res) => {
       width: m.width ?? null,
       height: m.height ?? null,
       uploadJobId: job?.uploadJobId || null,
+      folderId: m.folderId || null,
       // Only set duration if it has a real value; undefined would coerce oddly on String type
       ...(m.duration != null ? { duration: String(m.duration) } : {}),
     };
@@ -652,7 +682,7 @@ export const toggleStar = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Delete specific media items
+// @desc    Move specific media items to Trash (30-day retention)
 // @route   DELETE /api/vaults/:vaultId/media
 export const deleteMedia = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
@@ -664,18 +694,7 @@ export const deleteMedia = asyncHandler(async (req, res) => {
     throw new Error("Vault not found");
   }
 
-  const removeSet = new Set(ids.map((id) => id.toString()));
-  const removed = vault.media.filter((m) => removeSet.has(m._id.toString()));
-
-  if (removed.length) {
-    await archiveMedia({
-      vault,
-      mediaItems: removed,
-      via: "user_delete",
-      req,
-    });
-  }
-
+  await trashMedia({ vault, ids, via: "user_delete", req });
   const updated = await findActiveVault(vaultId);
 
   res.json({
@@ -684,7 +703,7 @@ export const deleteMedia = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Clear all media from a vault
+// @desc    Move all active media in a vault to Trash
 // @route   DELETE /api/vaults/:vaultId/all-media
 export const clearAllMedia = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
@@ -694,16 +713,10 @@ export const clearAllMedia = asyncHandler(async (req, res) => {
     throw new Error("Vault not found");
   }
 
-  const items = [...vault.media];
-  if (items.length) {
-    await archiveMedia({
-      vault,
-      mediaItems: items,
-      via: "clear_all",
-      req,
-    });
+  const ids = vault.media.filter((m) => !m.trashedAt).map((m) => m._id.toString());
+  if (ids.length) {
+    await trashMedia({ vault, ids, via: "clear_all", req });
   }
-
   const updated = await findActiveVault(vaultId);
 
   res.json({
@@ -712,7 +725,7 @@ export const clearAllMedia = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Destroy an entire vault (soft-destroy: media is archived)
+// @desc    Destroy an entire vault (deleted media kept for admin)
 // @route   DELETE /api/vaults/:vaultId
 export const destroyVault = asyncHandler(async (req, res) => {
   const { vaultId } = req.params;
@@ -722,52 +735,325 @@ export const destroyVault = asyncHandler(async (req, res) => {
     throw new Error("Vault not found");
   }
 
-  const destroyedMediaCount = vault.media.length;
-
-  if (destroyedMediaCount) {
-    await archiveMedia({
-      vault,
-      mediaItems: [...vault.media],
-      via: "vault_destroyed",
-      req,
-    });
-  }
-
-  // Cancel pending uploads and revoke biometric material for this vault.
-  await UploadJob.updateMany(
-    { vaultId, status: { $in: ["created", "uploading", "retrying", "stalled", "uploaded", "finalizing"] } },
-    { $set: { status: "cancelled", lastError: { code: "VAULT_DESTROYED", message: "Vault destroyed", retryable: false, at: new Date() } } },
-  );
-  await BiometricCredential.updateMany(
-    { vaultId, disabledAt: null },
-    { $set: { disabledAt: new Date() } },
-  );
-
-  vault.media = [];
-  vault.shareEnabled = false;
-  vault.shareConfig = { type: "full", sharedIds: [] };
-  vault.destroyedAt = new Date();
-  vault.destroyedReason = "user_destroyed";
-  vault.security = {
-    ...(vault.security || {}),
-    biometricRequired: false,
-    recoveryCodeHashes: [],
-    lockedUntil: null,
-    failedAttempts: 0,
-  };
-  await vault.save();
-
-  await recordActivity(req, {
-    vaultId: vault.vaultId,
-    action: "vault_destroyed",
-    category: "vault",
-    severity: "critical",
-    status: "success",
-    summary: "Vault removed — a backup copy of its media is kept in the secure archive",
-    details: { mediaCount: destroyedMediaCount, name: vault.name },
+  await destroyVaultInternal({
+    vault,
+    via: "vault_destroyed",
+    reason: "user_destroyed",
+    req,
   });
 
   res.json({ success: true, message: "Vault destroyed" });
+});
+
+// ---------------------------------------------------------------- folders
+
+// @desc    List folders (also included in vault response)
+// @route   GET /api/vaults/:vaultId/folders
+export const listFolders = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  res.json({ success: true, folders: normalizeVault(vault).folders });
+});
+
+// @desc    Create a folder
+// @route   POST /api/vaults/:vaultId/folders
+export const createFolder = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const name = String(req.body?.name || "").trim();
+  if (!name) throw new AppError("Folder name is required", 400, "VALIDATION_ERROR");
+  if (vault.folders.some((folder) => folder.name.toLowerCase() === name.toLowerCase())) {
+    throw new AppError("A folder with that name already exists", 409, "DUPLICATE_FOLDER");
+  }
+  vault.folders.push({ folderId: `fld_${nanoid(10)}`, name });
+  await vault.save();
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "folder_created",
+    category: "media",
+    severity: "info",
+    status: "success",
+    summary: `Folder created — ${name}`,
+    details: { name },
+  });
+  res.status(201).json({ success: true, vault: normalizeVault(vault) });
+});
+
+// @desc    Rename a folder
+// @route   PATCH /api/vaults/:vaultId/folders/:folderId
+export const updateFolder = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const folder = vault.folders.find((item) => item.folderId === req.params.folderId);
+  if (!folder) throw new AppError("Folder not found", 404, "FOLDER_NOT_FOUND");
+  const name = String(req.body?.name || "").trim();
+  if (!name) throw new AppError("Folder name is required", 400, "VALIDATION_ERROR");
+  if (
+    vault.folders.some(
+      (item) =>
+        item.folderId !== folder.folderId && item.name.toLowerCase() === name.toLowerCase(),
+    )
+  ) {
+    throw new AppError("A folder with that name already exists", 409, "DUPLICATE_FOLDER");
+  }
+  folder.name = name;
+  folder.updatedAt = new Date();
+  await vault.save();
+  res.json({ success: true, vault: normalizeVault(vault) });
+});
+
+// @desc    Delete a folder (media returns to root)
+// @route   DELETE /api/vaults/:vaultId/folders/:folderId
+export const deleteFolder = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const folderId = req.params.folderId;
+  const exists = vault.folders.some((item) => item.folderId === folderId);
+  if (!exists) throw new AppError("Folder not found", 404, "FOLDER_NOT_FOUND");
+  vault.folders = vault.folders.filter((item) => item.folderId !== folderId);
+  for (const media of vault.media) {
+    if (media.folderId === folderId) media.folderId = null;
+  }
+  await vault.save();
+  res.json({ success: true, vault: normalizeVault(vault) });
+});
+
+// @desc    Move media items into a folder (or root with folderId null)
+// @route   PATCH /api/vaults/:vaultId/media/folder
+export const moveMediaToFolder = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const { ids = [], folderId = null } = req.body || {};
+  if (folderId && !vault.folders.some((folder) => folder.folderId === folderId)) {
+    throw new AppError("Folder not found", 404, "FOLDER_NOT_FOUND");
+  }
+  const idSet = new Set(ids.map((id) => String(id)));
+  let moved = 0;
+  for (const media of vault.media) {
+    if (media.trashedAt || !idSet.has(media._id.toString())) continue;
+    media.folderId = folderId || null;
+    moved += 1;
+  }
+  if (moved) await vault.save();
+  res.json({ success: true, vault: normalizeVault(vault), moved });
+});
+
+// ------------------------------------------------------------------ trash
+
+// @desc    List trashed media
+// @route   GET /api/vaults/:vaultId/trash
+export const getTrash = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const items = await listTrash(vault);
+  res.json({
+    success: true,
+    items,
+    count: items.length,
+    retentionDays: env.trashRetentionDays,
+  });
+});
+
+// @desc    Restore items from Trash
+// @route   POST /api/vaults/:vaultId/trash/restore
+export const restoreTrashItems = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const { ids = [] } = req.body || {};
+  const restored = await restoreTrash({ vault, ids, req });
+  const updated = await findActiveVault(req.params.vaultId);
+  res.json({ success: true, restored, vault: normalizeVault(updated || vault) });
+});
+
+// @desc    Permanently delete items now (removed for user, retained for admin)
+// @route   POST /api/vaults/:vaultId/trash/delete-now
+export const deleteTrashNow = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const { ids = [] } = req.body || {};
+  const idSet = new Set(ids.map((id) => String(id)));
+  const items = vault.media.filter(
+    (media) => media.trashedAt && idSet.has(media._id.toString()),
+  );
+  if (items.length) {
+    await permanentlyDeleteMedia({ vault, mediaItems: items, via: "delete_now", req });
+  }
+  const updated = await findActiveVault(req.params.vaultId);
+  res.json({ success: true, deleted: items.length, vault: normalizeVault(updated || vault) });
+});
+
+// @desc    Permanently delete all trashed items now
+// @route   DELETE /api/vaults/:vaultId/trash
+export const clearTrash = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const items = vault.media.filter((media) => media.trashedAt);
+  if (items.length) {
+    await permanentlyDeleteMedia({ vault, mediaItems: items, via: "delete_now", req });
+  }
+  const updated = await findActiveVault(req.params.vaultId);
+  res.json({ success: true, deleted: items.length, vault: normalizeVault(updated || vault) });
+});
+
+// ------------------------------------------------------- recovery + schedule
+
+// @desc    Set or clear the vault recovery email
+// @route   PUT /api/vaults/:vaultId/recovery-email
+export const setRecoveryEmail = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const raw = req.body?.recoveryEmail;
+  const nextEmail = raw ? String(raw).trim().toLowerCase() : null;
+  if (nextEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+    throw new AppError("Enter a valid recovery email address", 400, "VALIDATION_ERROR");
+  }
+  vault.recoveryEmail = nextEmail;
+  vault.recoveryTokenHash = null;
+  vault.recoveryTokenExpiresAt = null;
+  await vault.save();
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: nextEmail ? "recovery_email_set" : "recovery_email_removed",
+    category: "security",
+    severity: "info",
+    status: "success",
+    summary: nextEmail ? "Recovery email updated" : "Recovery email removed",
+    details: { configured: Boolean(nextEmail) },
+  });
+  res.json({ success: true, vault: normalizeVault(vault) });
+});
+
+// @desc    Request an email recovery code (public)
+// @route   POST /api/vaults/recovery/request
+export const requestEmailRecovery = asyncHandler(async (req, res) => {
+  const vaultId = String(req.body?.vaultId || "").trim();
+  const email = req.body?.email ? String(req.body.email).trim().toLowerCase() : null;
+  const vault = vaultId ? await Vault.findOne({ vaultId, destroyedAt: null }) : null;
+  const matches =
+    vault &&
+    vault.recoveryEmail &&
+    (!email || vault.recoveryEmail === email);
+
+  if (matches) {
+    if (!isEmailConfigured()) {
+      throw new AppError(
+        "Email recovery is not configured on this server. Contact the administrator.",
+        503,
+        "EMAIL_NOT_CONFIGURED",
+      );
+    }
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+    const expiresAt = new Date(
+      Date.now() + env.recoveryCodeTtlMinutes * 60 * 1000,
+    );
+    vault.recoveryTokenHash = crypto.createHash("sha256").update(code).digest("hex");
+    vault.recoveryTokenExpiresAt = expiresAt;
+    await vault.save();
+    await sendRecoveryCodeEmail({
+      to: vault.recoveryEmail,
+      vaultId: vault.vaultId,
+      vaultName: vault.name,
+      code,
+      expiresAt,
+    });
+    await recordActivity(req, {
+      vaultId: vault.vaultId,
+      action: "recovery_email_sent",
+      category: "security",
+      severity: "warning",
+      status: "success",
+      summary: "Password recovery code emailed",
+      details: { email: vault.recoveryEmail.replace(/(.)(.*)(@.*)/, "$1***$3") },
+    });
+  }
+
+  res.json({
+    success: true,
+    message: "If that vault has a recovery email, a recovery code has been sent.",
+  });
+});
+
+// @desc    Verify email recovery code and set a new password (public)
+// @route   POST /api/vaults/recovery/verify
+export const verifyEmailRecovery = asyncHandler(async (req, res) => {
+  const vaultId = String(req.body?.vaultId || "").trim();
+  const code = String(req.body?.code || "").trim();
+  const newPassword = String(req.body?.newPassword || "");
+  if (!vaultId || !code || newPassword.length < 8) {
+    throw new AppError(
+      "Vault ID, recovery code and a password of at least 8 characters are required",
+      400,
+      "VALIDATION_ERROR",
+    );
+  }
+  const vault = await Vault.findOne({
+    vaultId,
+    destroyedAt: null,
+    recoveryTokenHash: { $ne: null },
+    recoveryTokenExpiresAt: { $gt: new Date() },
+  });
+  const hash = crypto.createHash("sha256").update(code).digest("hex");
+  if (!vault || vault.recoveryTokenHash !== hash) {
+    throw new AppError("Invalid or expired recovery code", 400, "INVALID_RECOVERY_CODE");
+  }
+  vault.password = await hashPassword(newPassword);
+  vault.recoveryTokenHash = null;
+  vault.recoveryTokenExpiresAt = null;
+  vault.security.failedAttempts = 0;
+  vault.security.lockedUntil = null;
+  await vault.save();
+
+  const session = await issueSession(vault, ["pwd", "email_recovery"]);
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: "password_recovered",
+    category: "security",
+    severity: "warning",
+    status: "success",
+    summary: "Password reset via recovery email",
+    details: { method: "email" },
+  });
+  res.json({
+    success: true,
+    vault: normalizeVault(vault),
+    token: session.token,
+    expiresAt: session.expiresAt,
+  });
+});
+
+// @desc    Schedule (or cancel) vault destruction
+// @route   PUT /api/vaults/:vaultId/destruction-schedule
+export const updateDestructionSchedule = asyncHandler(async (req, res) => {
+  const vault = await findActiveVault(req.params.vaultId);
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const raw = req.body?.scheduledFor;
+  if (raw === null || raw === "" || raw === undefined) {
+    vault.scheduledDestroyAt = null;
+    vault.scheduledDestroyRequestedAt = null;
+  } else {
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) {
+      throw new AppError("Invalid destruction date", 400, "VALIDATION_ERROR");
+    }
+    if (date.getTime() <= Date.now()) {
+      throw new AppError("Destruction time must be in the future", 400, "VALIDATION_ERROR");
+    }
+    vault.scheduledDestroyAt = date;
+    vault.scheduledDestroyRequestedAt = new Date();
+  }
+  await vault.save();
+  await recordActivity(req, {
+    vaultId: vault.vaultId,
+    action: vault.scheduledDestroyAt ? "destruction_scheduled" : "destruction_cancelled",
+    category: "vault",
+    severity: vault.scheduledDestroyAt ? "critical" : "info",
+    status: "success",
+    summary: vault.scheduledDestroyAt
+      ? "Vault destruction scheduled"
+      : "Scheduled vault destruction cancelled",
+    details: { scheduledFor: vault.scheduledDestroyAt },
+  });
+  res.json({ success: true, vault: normalizeVault(vault) });
 });
 
 // @desc    Update vault sharing settings
