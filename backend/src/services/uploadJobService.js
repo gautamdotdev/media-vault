@@ -118,11 +118,19 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, folde
     throw new AppError("At most 50 files can be created per request", 400, "BATCH_TOO_LARGE");
   }
 
+  const vault = await Vault.findOne({ vaultId, destroyedAt: null }).select("folders");
+  if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
+  const folderIds = new Set((vault.folders || []).map((folder) => folder.folderId));
+
   const results = [];
   for (const file of files) {
     const clientId = String(file.clientId || "").slice(0, 100);
     if (!clientId) {
       throw new AppError("clientId is required for every file", 400, "VALIDATION_ERROR");
+    }
+    const uploadFolderId = file.folderId ?? folderId ?? null;
+    if (uploadFolderId && !folderIds.has(uploadFolderId)) {
+      throw new AppError("Folder not found", 404, "FOLDER_NOT_FOUND");
     }
     const fileSize = parseFileSize(file.fileSize);
     const resourceType = normalizeResourceType(file.resourceType);
@@ -152,7 +160,7 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, folde
         mimeType: String(file.mimeType || "").slice(0, 200) || null,
         resourceType,
         fingerprint: String(file.fingerprint || `${file.fileName}|${fileSize}|${file.lastModified || 0}`).slice(0, 300),
-        folderId: file.folderId || folderId || null,
+        folderId: uploadFolderId,
         storageAccountKey,
         publicId,
         uploadId: uuid(),
