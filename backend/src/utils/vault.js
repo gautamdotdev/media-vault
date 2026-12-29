@@ -26,6 +26,10 @@ export async function activeVaultExists(vaultId) {
   return Vault.exists({ vaultId, destroyedAt: null });
 }
 
+/**
+ * Client-facing media projection. Storage provider/account details are never
+ * included so regular users cannot see where objects are stored.
+ */
 export function mediaToClient(m) {
   return {
     id: m._id ? m._id.toString() : String(m.id),
@@ -36,17 +40,33 @@ export function mediaToClient(m) {
     starred: m.starred,
     url: m.url,
     duration: m.duration,
-    cloudinaryPublicId: m.cloudinaryPublicId,
     sizeBytes: m.sizeBytes ?? null,
     format: m.format ?? null,
     resourceType: m.resourceType ?? m.type,
     width: m.width ?? null,
     height: m.height ?? null,
+    folderId: m.folderId ?? null,
+    ...(m.trashedAt
+      ? {
+          trashedAt: m.trashedAt,
+          trashExpiresAt: m.trashExpiresAt ?? null,
+          trashPreviousFolderId: m.trashPreviousFolderId ?? null,
+        }
+      : {}),
   };
 }
 
+export const normalizeFolder = (folder) => ({
+  folderId: folder.folderId,
+  name: folder.name,
+  createdAt: folder.createdAt || null,
+  updatedAt: folder.updatedAt || null,
+});
+
 export const normalizeVault = (vaultDoc) => {
   const vault = vaultDoc.toObject();
+  const activeMedia = (vault.media || []).filter((m) => !m.trashedAt);
+  const trashedMedia = (vault.media || []).filter((m) => m.trashedAt);
   return {
     id: vault.vaultId,
     name: vault.name,
@@ -56,22 +76,26 @@ export const normalizeVault = (vaultDoc) => {
     shareEnabled: vault.shareEnabled,
     shareConfig: vault.shareConfig || { type: "full", sharedIds: [] },
     status: vault.status || "active",
+    isAdmin: vault.isAdmin || false,
     pendingExpiresAt: vault.pendingExpiresAt,
+    recoveryEmail: vault.recoveryEmail || null,
+    scheduledDestroyAt: vault.scheduledDestroyAt || null,
     security: {
       biometricRequired: Boolean(vault.security?.biometricRequired),
       hasRecoveryCodes: (vault.security?.recoveryCodeHashes?.length || 0) > 0,
     },
-    media: vault.media.map((m) => mediaToClient(m)),
+    folders: (vault.folders || []).map(normalizeFolder),
+    media: activeMedia.map((m) => mediaToClient(m)),
+    trashCount: trashedMedia.length,
   };
 };
 
 export const normalizeSharedVault = (vaultDoc) => {
   const vault = vaultDoc.toObject();
   const config = vault.shareConfig || { type: "full", sharedIds: [] };
-  
-  let media = vault.media;
+  let media = (vault.media || []).filter((m) => !m.trashedAt);
   if (config.type === "selected") {
-    media = media.filter(m => config.sharedIds.includes(m._id.toString()));
+    media = media.filter((m) => config.sharedIds.includes(m._id.toString()));
   }
 
   return {
