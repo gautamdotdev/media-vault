@@ -5,12 +5,13 @@ import { AppError, storageFull } from "../utils/errors.js";
 import { formatBytes, parseSizeToBytes, uuid } from "../utils/id.js";
 import { mediaToClient } from "../utils/vault.js";
 import { recordActivity } from "../utils/activityLog.js";
+import { renameUploadPath } from "./cloudinaryClient.js";
 import {
-  findResource,
-  getAccountCredentials,
-  renameUploadPath,
-  signUpload,
-} from "./cloudinaryClient.js";
+  buildProviderUploadSignature,
+  getAccountProvider,
+  resolveProviderAsset,
+} from "./providerClient.js";
+import { replicateMedia } from "./replicationService.js";
 import { adjustAccountCounters } from "./storageAccountService.js";
 import {
   invalidateReservedCache,
@@ -69,28 +70,7 @@ export function normalizeResourceType(resourceType) {
 }
 
 async function buildSignature(job, accountKey = job.storageAccountKey) {
-  const timestamp = Math.floor(Date.now() / 1000);
-  // `public_id` already contains the vault folder. Passing Cloudinary's
-  // `folder` parameter as well makes it prefix the path a second time
-  // (media-vault/<id>/media-vault/<id>/<uuid>), so the asset can never be found
-  // again by the public id stored on the job.
-  const params = { public_id: job.publicId, timestamp };
-  const signature = await signUpload(accountKey, params);
-  const { cloudName, apiKey } = await getAccountCredentials(accountKey);
-  return {
-    signature,
-    timestamp,
-    api_key: apiKey,
-    cloud_name: cloudName,
-    resource_type: job.resourceType || "auto",
-    public_id: job.publicId,
-    chunked: job.chunked,
-    chunk_size: job.chunkSize || CHUNK_SIZE,
-    total_chunks: job.totalChunks || 1,
-    max_file_size: MAX_FILE_SIZE,
-    signatureExpiresAt: new Date(Date.now() + SIGNATURE_TTL_MS).toISOString(),
-    job_id: job.jobId,
-  };
+  return buildProviderUploadSignature(accountKey, job);
 }
 
 export function serializeJob(job, { includeSignature = null } = {}) {
@@ -105,6 +85,7 @@ export function serializeJob(job, { includeSignature = null } = {}) {
     mimeType: source.mimeType,
     resourceType: source.resourceType,
     fingerprint: source.fingerprint,
+    folderId: source.folderId || null,
     storageAccountKey: source.storageAccountKey,
     publicId: source.publicId,
     uploadId: source.uploadId,
@@ -128,7 +109,7 @@ export function serializeJob(job, { includeSignature = null } = {}) {
   };
 }
 
-export async function createJobs({ vaultId, batchId, deviceId, deviceName, files }) {
+export async function createJobs({ vaultId, batchId, deviceId, deviceName, folderId = null, files }) {
   assertVaultId(vaultId);
   if (!Array.isArray(files) || !files.length) {
     throw new AppError("files array is required", 400, "VALIDATION_ERROR");
@@ -153,8 +134,9 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, files
     }
 
     const storageAccountKey = await pickAccountForUpload({ vaultId, fileSize });
+    const provider = await getAccountProvider(storageAccountKey);
     const publicId = `${folderForVault(vaultId)}/${uuid()}`;
-    const chunked = fileSize > SINGLE_UPLOAD_THRESHOLD;
+    const chunked = provider === "cloudinary" && fileSize > SINGLE_UPLOAD_THRESHOLD;
     const totalChunks = chunked ? Math.max(1, Math.ceil(fileSize / CHUNK_SIZE)) : 1;
 
     const jobId = uuid();
@@ -170,6 +152,7 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, files
         mimeType: String(file.mimeType || "").slice(0, 200) || null,
         resourceType,
         fingerprint: String(file.fingerprint || `${file.fileName}|${fileSize}|${file.lastModified || 0}`).slice(0, 300),
+        folderId: file.folderId || folderId || null,
         storageAccountKey,
         publicId,
         uploadId: uuid(),
@@ -240,8 +223,11 @@ export async function recordProgress(jobId, vaultId, { uploadedChunks = [], byte
 
 async function resolveAsset(job) {
   const preferredType = job.resourceType === "auto" ? null : job.resourceType;
-  const found = await findResource(job.storageAccountKey, job.publicId, preferredType);
+  const found = await resolveProviderAsset(job.storageAccountKey, job.publicId, preferredType);
   if (found) return found;
+
+  const provider = await getAccountProvider(job.storageAccountKey);
+  if (provider !== "cloudinary") return null;
 
   // Backwards compatibility: signatures used to include both `folder` and the
   // fully-qualified `public_id`, so Cloudinary stored the asset at
@@ -250,14 +236,14 @@ async function resolveAsset(job) {
   const legacyPublicId = `${folderForVault(job.vaultId)}/${job.publicId}`;
   if (legacyPublicId === job.publicId) return null;
 
-  const legacy = await findResource(job.storageAccountKey, legacyPublicId, preferredType);
+  const legacy = await resolveProviderAsset(job.storageAccountKey, legacyPublicId, preferredType);
   if (!legacy) return null;
 
   try {
     await renameUploadPath(job.storageAccountKey, legacyPublicId, job.publicId, {
       resourceType: legacy.resourceType,
     });
-    const repaired = await findResource(job.storageAccountKey, job.publicId, preferredType);
+    const repaired = await resolveProviderAsset(job.storageAccountKey, job.publicId, preferredType);
     if (repaired) return repaired;
   } catch {
     // Rename is best-effort (another worker may have moved it, or the target
@@ -322,6 +308,8 @@ export async function finalizeJob(job, req = null) {
     url: result.secure_url || null,
     cloudinaryPublicId: result.public_id,
     storageAccountKey: job.storageAccountKey,
+    folderId: job.folderId || null,
+    replicas: [],
     resourceType,
     format: result.format || null,
     width: result.width || null,
@@ -356,6 +344,16 @@ export async function finalizeJob(job, req = null) {
       trackedBytes: bytes,
       assetCount: 1,
     });
+    if (media?._id) {
+      await replicateMedia({
+        vaultId: job.vaultId,
+        mediaId: media._id,
+        primaryAccountKey: job.storageAccountKey,
+        sourcePublicId: result.public_id,
+        sourceUrl: result.secure_url || null,
+        resourceType,
+      }).catch(() => {});
+    }
     if (req) {
       await recordActivity(req, {
         vaultId: job.vaultId,
