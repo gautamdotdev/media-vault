@@ -46,26 +46,50 @@ export async function getAccountCredentials(key = DEFAULT_KEY) {
 
   let credentials;
   if (accountKey === DEFAULT_KEY) {
-    credentials = envCredentials();
+    credentials = { provider: "cloudinary", ...envCredentials() };
   } else {
     const account = await StorageAccount.findOne({ key: accountKey })
-      .select("+apiKeyEnc +apiSecretEnc")
+      .select("+apiKeyEnc +apiSecretEnc +accessKeyIdEnc +secretAccessKeyEnc")
       .lean();
     if (!account) {
       throw new AppError(`Storage account ${accountKey} was not found`, 404, "ACCOUNT_NOT_FOUND");
     }
-    if (!account.apiKeyEnc || !account.apiSecretEnc) {
-      throw new AppError(
-        `Storage account ${accountKey} has no stored credentials`,
-        409,
-        "ACCOUNT_RETIRED",
-      );
+    const provider = account.provider || "cloudinary";
+    if (provider === "cloudinary") {
+      if (!account.apiKeyEnc || !account.apiSecretEnc) {
+        throw new AppError(
+          `Storage account ${accountKey} has no stored credentials`,
+          409,
+          "ACCOUNT_RETIRED",
+        );
+      }
+      credentials = {
+        provider,
+        cloudName: account.cloudName,
+        apiKey: decryptSecret(account.apiKeyEnc, account.key),
+        apiSecret: decryptSecret(account.apiSecretEnc, account.key),
+      };
+    } else {
+      if (!account.accessKeyIdEnc || !account.secretAccessKeyEnc) {
+        throw new AppError(
+          `Storage account ${accountKey} has no stored credentials`,
+          409,
+          "ACCOUNT_RETIRED",
+        );
+      }
+      credentials = {
+        provider,
+        bucket: account.bucket || null,
+        region: account.region || (provider === "r2" ? "auto" : "us-east-1"),
+        endpoint: account.endpoint || null,
+        publicBaseUrl: account.publicBaseUrl || null,
+        accessKeyId: decryptSecret(account.accessKeyIdEnc, account.key),
+        secretAccessKey: decryptSecret(account.secretAccessKeyEnc, account.key),
+        cloudName: account.cloudName,
+        apiKey: null,
+        apiSecret: null,
+      };
     }
-    credentials = {
-      cloudName: account.cloudName,
-      apiKey: decryptSecret(account.apiKeyEnc, account.key),
-      apiSecret: decryptSecret(account.apiSecretEnc, account.key),
-    };
   }
 
   credentialCache.set(accountKey, {
