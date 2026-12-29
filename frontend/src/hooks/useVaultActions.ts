@@ -98,7 +98,11 @@ export function useVaultActions(vaultId: string) {
     if (navigator.onLine) {
       cleared = await api.clearAllMedia(vaultId);
     } else {
-      cleared = { ...current, media: [] };
+      cleared = {
+        ...current,
+        media: [],
+        trashCount: (current.trashCount ?? 0) + current.media.length,
+      };
       await queueOperation("clear-media", vaultId, {});
     }
     await commit(cleared);
@@ -114,15 +118,111 @@ export function useVaultActions(vaultId: string) {
         updated = await api.removeMedia(vaultId, mediaIds);
       } else {
         const removeSet = new Set(mediaIds);
+        const removedCount = current.media.filter((item) => removeSet.has(item.id)).length;
         updated = {
           ...current,
           media: current.media.filter((item) => !removeSet.has(item.id)),
+          trashCount: (current.trashCount ?? 0) + removedCount,
         };
         await queueOperation("delete-media", vaultId, { ids: mediaIds });
       }
       await commit(updated);
     },
     [commit, currentVault, vaultId],
+  );
+
+  const requireOnline = useCallback((message: string) => {
+    if (!navigator.onLine) throw new Error(message);
+  }, []);
+
+  const createFolder = useCallback(
+    async (name: string) => {
+      requireOnline("Connect to the internet to create folders.");
+      const updated = await api.createFolder(vaultId, name);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
+  );
+
+  const renameFolder = useCallback(
+    async (folderId: string, name: string) => {
+      requireOnline("Connect to the internet to rename folders.");
+      const updated = await api.renameFolder(vaultId, folderId, name);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
+  );
+
+  const deleteFolder = useCallback(
+    async (folderId: string) => {
+      requireOnline("Connect to the internet to delete folders.");
+      const updated = await api.deleteFolder(vaultId, folderId);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
+  );
+
+  const moveMediaToFolder = useCallback(
+    async (ids: string[], folderId: string | null) => {
+      requireOnline("Connect to the internet to move media between folders.");
+      const updated = await api.moveMediaToFolder(vaultId, ids, folderId);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
+  );
+
+  const restoreTrash = useCallback(
+    async (ids: string[]) => {
+      requireOnline("Connect to the internet to restore items from Trash.");
+      const updated = await api.restoreTrash(vaultId, ids);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
+  );
+
+  const deleteTrashNow = useCallback(
+    async (ids: string[]) => {
+      requireOnline("Connect to the internet to permanently delete items.");
+      const updated = await api.deleteTrashNow(vaultId, ids);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
+  );
+
+  const clearTrash = useCallback(
+    async () => {
+      requireOnline("Connect to the internet to empty Trash.");
+      const updated = await api.clearTrash(vaultId);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
+  );
+
+  const setRecoveryEmail = useCallback(
+    async (email: string | null) => {
+      requireOnline("Connect to the internet to update the recovery email.");
+      const updated = await api.setRecoveryEmail(vaultId, email);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
+  );
+
+  const updateDestructionSchedule = useCallback(
+    async (scheduledFor: string | null) => {
+      requireOnline("Connect to the internet to update the destruction schedule.");
+      const updated = await api.updateDestructionSchedule(vaultId, scheduledFor);
+      await commit(updated);
+      return updated;
+    },
+    [commit, requireOnline, vaultId],
   );
 
   const toggleStar = useCallback(
@@ -151,7 +251,7 @@ export function useVaultActions(vaultId: string) {
     async (
       files: File[],
       onProgress?: (fileIndex: number, stage: UploadStage, progress: UploadProgress) => void,
-      options?: { retryClientId?: string; originalQuality?: boolean },
+      options?: { retryClientId?: string; originalQuality?: boolean; folderId?: string | null },
     ): Promise<{ failed: number; queued?: boolean; pending?: number }> => {
       if (uploadV2Enabled) {
         let commitChain: Promise<void> = Promise.resolve();
@@ -160,6 +260,7 @@ export function useVaultActions(vaultId: string) {
           files,
           retryClientId: options?.retryClientId,
           originalQuality: options?.originalQuality,
+          folderId: options?.folderId ?? null,
           onProgress,
           onFileComplete: (media) => {
             commitChain = commitChain.then(async () => {
@@ -228,5 +329,14 @@ export function useVaultActions(vaultId: string) {
     removeMedia,
     toggleStar,
     uploadMedia,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    moveMediaToFolder,
+    restoreTrash,
+    deleteTrashNow,
+    clearTrash,
+    setRecoveryEmail,
+    updateDestructionSchedule,
   };
 }
