@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, Share2, SlidersHorizontal, Upload } from 'lucide-react';
+import { ArrowLeft, FolderPlus, Share2, SlidersHorizontal, Upload } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { useToast } from './Toast';
@@ -59,6 +59,7 @@ function VaultInteriorContent({
     toggleStar: onToggleStar,
     uploadMedia: onUploadMedia,
     moveMediaToFolder,
+    createFolder,
   } = useVaultActions(vaultId);
 
   const selection = useVaultStore((state) => state.selection[vaultId] ?? EMPTY_SELECTION);
@@ -93,6 +94,9 @@ function VaultInteriorContent({
   const [uploadView, setUploadView] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [createFolderOpen, setCreateFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
   
   // Share drawer state — the open panel and the media picker are real routes so
   // a refresh, back button, or deep link always lands in the same place.
@@ -355,6 +359,24 @@ function VaultInteriorContent({
   const toggleStar = useCallback(async (id: string) => {
     await onToggleStar(id);
   }, [onToggleStar]);
+
+  const handleCreateFolder = useCallback(async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = newFolderName.trim();
+    if (!name || creatingFolder) return;
+
+    setCreatingFolder(true);
+    try {
+      await createFolder(name);
+      setNewFolderName('');
+      setCreateFolderOpen(false);
+      showToast('success', `Folder "${name}" created`);
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Could not create folder');
+    } finally {
+      setCreatingFolder(false);
+    }
+  }, [createFolder, creatingFolder, newFolderName, showToast]);
 
   const deleteMedia = useCallback(async (ids: string[]) => {
     await onRemoveMedia(ids);
@@ -656,6 +678,15 @@ function VaultInteriorContent({
             />
           ))}
         </div>
+        <button
+          type="button"
+          onClick={() => setCreateFolderOpen(true)}
+          aria-label="Create folder"
+          title="Create folder"
+          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-vault-border bg-vault-surface text-vault-text transition-colors hover:bg-vault-elevated"
+        >
+          <FolderPlus size={16} />
+        </button>
         <label className="sr-only" htmlFor="vault-sort">Sort media</label>
         <select
           id="vault-sort"
@@ -753,6 +784,37 @@ function VaultInteriorContent({
           </div>
         </BottomSheet>
       )}
+
+      <BottomSheet
+        open={createFolderOpen}
+        onOpenChange={setCreateFolderOpen}
+        title="Create folder"
+        description="Add a folder to organize your media."
+        preventAutoFocus
+        useHistory={false}
+        className="vault-gallery-theme"
+        bodyClassName="pb-5"
+      >
+        <form className="space-y-3" onSubmit={(event) => void handleCreateFolder(event)}>
+          <label className="sr-only" htmlFor="new-vault-folder-name">Folder name</label>
+          <input
+            id="new-vault-folder-name"
+            value={newFolderName}
+            onChange={(event) => setNewFolderName(event.target.value)}
+            placeholder="Folder name"
+            aria-label="Folder name"
+            autoComplete="off"
+            className="min-h-11 w-full border border-vault-border bg-vault-elevated px-3 text-sm text-vault-text placeholder:text-vault-muted/60 focus:border-vault-muted focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!newFolderName.trim() || creatingFolder}
+            className="min-h-11 w-full bg-vault-accent px-4 text-sm font-medium text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-40"
+          >
+            {creatingFolder ? 'Creating…' : 'Create folder'}
+          </button>
+        </form>
+      </BottomSheet>
 
       <SelectionBar
         shareMode={shareSelectRoute ? 'selected' : 'full'}

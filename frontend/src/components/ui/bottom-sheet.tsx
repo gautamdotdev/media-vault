@@ -15,6 +15,8 @@ interface BottomSheetProps {
   hideClose?: boolean;
   /** Optional element that receives focus when the sheet opens. */
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  /** Prevent the dialog from moving focus when it opens. */
+  preventAutoFocus?: boolean;
   /**
    * Push a history entry so browser/hardware back dismisses the sheet. Disable
    * for route-driven sheets: their own route already provides back behaviour,
@@ -45,6 +47,7 @@ export function BottomSheet({
   bodyClassName,
   hideClose,
   initialFocusRef,
+  preventAutoFocus = false,
   useHistory = true,
 }: BottomSheetProps) {
   const panelRef = React.useRef<HTMLDivElement>(null);
@@ -131,6 +134,7 @@ export function BottomSheet({
         />
         <DialogPrimitive.Content
           ref={panelRef}
+          onOpenAutoFocus={preventAutoFocus ? (event) => event.preventDefault() : undefined}
           className={cn(
             'sheet-panel fixed inset-x-0 bottom-0 flex max-h-[90dvh] flex-col overflow-hidden',
             'rounded-t-2xl border border-b-0 border-vault-border bg-vault-surface text-vault-text shadow-2xl',
