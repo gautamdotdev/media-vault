@@ -2,15 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
-  Archive,
   ChevronRight,
+  Clock,
   Download,
+  Folder,
   HardDriveDownload,
   Loader2,
+  Mail,
   Save,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  Trash2,
 } from 'lucide-react';
 import { useToast } from './Toast';
 import { ExportButton } from './ExportButton';
@@ -19,6 +22,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { DangerConfirmDialog } from './DangerConfirmDialog';
 import { SecuritySettings } from './SecuritySettings';
 import { useMediaQuery } from '@/hooks/use-media-query';
+import { useVaultActions } from '@/hooks/useVaultActions';
 import {
   SettingsCategoryRow,
   SettingsGroup,
@@ -32,10 +36,12 @@ import type { Vault } from './types';
 const SECTION_IDS = [
   'details',
   'security',
+  'recovery',
   'activity',
   'access',
   'export',
   'storage',
+  'folders',
   'archive',
   'danger',
 ] as const;
@@ -48,15 +54,39 @@ const SEARCH_INDEX: Array<{ section: SectionId; label: string; anchor?: string; 
   { section: 'security', label: 'Biometric unlock', keywords: 'fingerprint face passkey' },
   { section: 'security', label: 'Recovery codes', keywords: 'backup codes restore' },
   { section: 'security', label: 'Registered devices', keywords: 'passkey remove device' },
+  { section: 'recovery', label: 'Recovery email', anchor: 'recovery-email', keywords: 'forgot password email restore' },
+  { section: 'recovery', label: 'Scheduled destruction', anchor: 'destruction-schedule', keywords: 'destroy delete timer deadline' },
   { section: 'activity', label: 'Login history', anchor: 'login-history', keywords: 'sign in sessions devices' },
   { section: 'activity', label: 'All activity', anchor: 'all-activity', keywords: 'log audit sharing changes' },
   { section: 'access', label: 'Remove from this device', anchor: 'remove-device', keywords: 'logout sign out local' },
   { section: 'export', label: 'Export vault', anchor: 'export', keywords: 'download zip backup' },
   { section: 'storage', label: 'Cached media', anchor: 'cache', keywords: 'storage clear app cache refresh' },
-  { section: 'archive', label: 'Backup archive', anchor: 'archive', keywords: 'deleted restore recover' },
-  { section: 'danger', label: 'Archive all media', anchor: 'archive-all', keywords: 'clear empty remove' },
+  { section: 'folders', label: 'Folders', anchor: 'folders', keywords: 'create rename delete organize directory' },
+  { section: 'archive', label: 'Trash', anchor: 'trash', keywords: 'deleted restore recover bin' },
+  { section: 'danger', label: 'Move all media to Trash', anchor: 'trash-all', keywords: 'clear empty remove delete' },
   { section: 'danger', label: 'Destroy vault', anchor: 'destroy-vault', keywords: 'delete permanent remove' },
 ];
+
+function toDateTimeLocal(value: string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatDateTime(value: string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
 
 function isSection(value: string | null): value is SectionId {
   return value !== null && (SECTION_IDS as readonly string[]).includes(value);
@@ -67,7 +97,7 @@ export function VaultSettingsView({
   onUpdate,
   onClose,
   onOpenLogs,
-  onOpenArchive,
+  onOpenTrash,
   onDeleteAll,
   onDestroyVault,
   onRevokeAccess,
@@ -76,7 +106,7 @@ export function VaultSettingsView({
   onUpdate: (v: Vault) => Promise<void> | void;
   onClose: () => void;
   onOpenLogs: (category?: 'security' | 'all') => void;
-  onOpenArchive: () => void;
+  onOpenTrash: () => void;
   onDeleteAll: () => Promise<void> | void;
   onDestroyVault: () => Promise<void> | void;
   onRevokeAccess: () => void;
@@ -88,6 +118,15 @@ export function VaultSettingsView({
   const [confirmDestroy, setConfirmDestroy] = useState(false);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [search, setSearch] = useState('');
+  const [recoveryEmail, setRecoveryEmailInput] = useState(vault.recoveryEmail ?? '');
+  const [savingRecovery, setSavingRecovery] = useState(false);
+  const [scheduledInput, setScheduledInput] = useState(toDateTimeLocal(vault.scheduledDestroyAt));
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const { setRecoveryEmail, updateDestructionSchedule, createFolder, renameFolder, deleteFolder } = useVaultActions(vault.id);
+  const [folderName, setFolderName] = useState('');
+  const [folderBusy, setFolderBusy] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
   const { showToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -139,6 +178,14 @@ export function VaultSettingsView({
     }
   }, [sectionParam, storageKey]);
 
+  useEffect(() => {
+    setRecoveryEmailInput(vault.recoveryEmail ?? '');
+  }, [vault.recoveryEmail]);
+
+  useEffect(() => {
+    setScheduledInput(toDateTimeLocal(vault.scheduledDestroyAt));
+  }, [vault.scheduledDestroyAt]);
+
   // Jump to a setting chosen from search results.
   useEffect(() => {
     if (!activeSection || !focusAnchor) return;
@@ -171,6 +218,12 @@ export function VaultSettingsView({
         icon: <ShieldAlert size={18} />,
       },
       {
+        id: 'recovery',
+        label: 'Recovery & destruction',
+        summary: 'Recovery email and timed vault destruction',
+        icon: <Mail size={18} />,
+      },
+      {
         id: 'activity',
         label: 'Activity & history',
         summary: 'Sign-ins, sharing and destructive actions',
@@ -195,20 +248,30 @@ export function VaultSettingsView({
         icon: <HardDriveDownload size={18} />,
       },
       {
+        id: 'folders',
+        label: 'Folders',
+        summary: vault.folders?.length
+          ? `${vault.folders.length} folder(s) in this vault`
+          : 'Create and organize folders',
+        icon: <Folder size={18} />,
+      },
+      {
         id: 'archive',
-        label: 'Backup archive',
-        summary: 'Restore media removed from this vault',
-        icon: <Archive size={18} />,
+        label: 'Trash',
+        summary: vault.trashCount
+          ? `${vault.trashCount} item(s) recoverable for 30 days`
+          : 'Restore or permanently delete deleted media',
+        icon: <Trash2 size={18} />,
       },
       {
         id: 'danger',
         label: 'Danger zone',
-        summary: 'Archive all media or destroy this vault',
+        summary: 'Move all media to Trash or destroy this vault',
         icon: <ShieldAlert size={18} />,
         danger: true,
       },
     ],
-    [vault.name, vault.security?.biometricRequired],
+    [vault.name, vault.security?.biometricRequired, vault.trashCount, vault.folders],
   );
 
   const categoryById = useMemo(() => {
@@ -247,6 +310,46 @@ export function VaultSettingsView({
       showToast('error', error instanceof Error ? error.message : 'Could not save vault details');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const recoveryEmailChanged =
+    recoveryEmail.trim().toLowerCase() !== (vault.recoveryEmail ?? '').toLowerCase();
+
+  const saveRecoveryEmail = async () => {
+    if (!recoveryEmailChanged || savingRecovery) return;
+    setSavingRecovery(true);
+    try {
+      await setRecoveryEmail(recoveryEmail.trim() || null);
+      showToast('success', recoveryEmail.trim() ? 'Recovery email saved' : 'Recovery email removed');
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Could not update recovery email');
+    } finally {
+      setSavingRecovery(false);
+    }
+  };
+
+  const scheduledValue = scheduledInput ? new Date(scheduledInput) : null;
+  const scheduledIso =
+    scheduledValue && !Number.isNaN(scheduledValue.getTime()) ? scheduledValue.toISOString() : null;
+  const currentScheduledIso = vault.scheduledDestroyAt
+    ? new Date(vault.scheduledDestroyAt).toISOString()
+    : null;
+  const scheduleChanged = scheduledIso !== currentScheduledIso;
+
+  const saveSchedule = async (value: string | null) => {
+    if (savingSchedule) return;
+    setSavingSchedule(true);
+    try {
+      await updateDestructionSchedule(value);
+      showToast(
+        'success',
+        value ? 'Vault destruction scheduled' : 'Scheduled destruction cancelled',
+      );
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Could not update schedule');
+    } finally {
+      setSavingSchedule(false);
     }
   };
 
@@ -319,6 +422,121 @@ export function VaultSettingsView({
           </SettingsGroup>
         );
 
+      case 'recovery':
+        return (
+          <div className="space-y-4">
+            <SettingsGroup
+              title="Recovery email"
+              description="Use this email to receive a recovery code if you forget your vault password."
+            >
+              <div className="space-y-4 p-4" data-setting="recovery-email">
+                <div>
+                  <label
+                    htmlFor="vault-recovery-email"
+                    className="mb-2 block text-[10px] font-medium uppercase tracking-wider text-vault-muted"
+                  >
+                    Recovery email
+                  </label>
+                  <input
+                    id="vault-recovery-email"
+                    type="email"
+                    value={recoveryEmail}
+                    onChange={(event) => setRecoveryEmailInput(event.target.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    className="min-h-11 w-full border border-vault-border bg-vault-bg px-3 text-sm text-vault-text outline-none transition-colors focus:border-vault-muted"
+                  />
+                  <p className="mt-2 text-[10px] leading-relaxed text-vault-muted">
+                    The recovery code is sent by email and expires after a short time. Changing or
+                    removing the email invalidates any outstanding code.
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  {vault.recoveryEmail && (
+                    <button
+                      onClick={() => setRecoveryEmailInput('')}
+                      disabled={savingRecovery || !vault.recoveryEmail}
+                      className="min-h-11 border border-vault-border px-3 text-xs text-vault-text transition-colors hover:bg-vault-elevated disabled:opacity-40"
+                    >
+                      Remove
+                    </button>
+                  )}
+                  <button
+                    onClick={() => void saveRecoveryEmail()}
+                    disabled={!recoveryEmailChanged || savingRecovery}
+                    className="flex min-h-11 flex-1 items-center justify-center gap-2 bg-vault-accent px-4 text-xs font-semibold text-vault-bg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+                  >
+                    {savingRecovery ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                    {savingRecovery ? 'Saving…' : 'Save recovery email'}
+                  </button>
+                </div>
+              </div>
+            </SettingsGroup>
+
+            <SettingsGroup
+              title="Scheduled destruction"
+              description="Choose when this vault and everything in it should be destroyed automatically. You can cancel the schedule at any time before it runs."
+            >
+              <div className="space-y-4 p-4" data-setting="destruction-schedule">
+                <div className="flex items-start gap-3 border border-vault-border bg-vault-bg p-3">
+                  <Clock size={16} className="mt-0.5 flex-shrink-0 text-vault-muted" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-vault-text">
+                      {vault.scheduledDestroyAt
+                        ? `Scheduled for ${formatDateTime(vault.scheduledDestroyAt)}`
+                        : 'No destruction scheduled'}
+                    </p>
+                    <p className="mt-1 text-[10px] leading-relaxed text-vault-muted">
+                      {vault.scheduledDestroyAt
+                        ? 'When the scheduled time arrives, the vault is destroyed and its share link stops working.'
+                        : 'The vault stays active until you schedule a destruction time.'}
+                    </p>
+                  </div>
+                </div>
+                <div>
+                  <label
+                    htmlFor="vault-destruction-time"
+                    className="mb-2 block text-[10px] font-medium uppercase tracking-wider text-vault-muted"
+                  >
+                    Destruction date and time
+                  </label>
+                  <input
+                    id="vault-destruction-time"
+                    type="datetime-local"
+                    value={scheduledInput}
+                    min={toDateTimeLocal(new Date().toISOString())}
+                    onChange={(event) => setScheduledInput(event.target.value)}
+                    className="min-h-11 w-full border border-vault-border bg-vault-bg px-3 text-sm text-vault-text outline-none transition-colors focus:border-vault-muted"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => void saveSchedule(scheduledIso)}
+                    disabled={!scheduleChanged || !scheduledIso || savingSchedule}
+                    className="flex min-h-11 flex-1 items-center justify-center gap-2 bg-vault-accent px-4 text-xs font-semibold text-vault-bg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+                  >
+                    {savingSchedule ? <Loader2 size={13} className="animate-spin" /> : <Clock size={13} />}
+                    {savingSchedule
+                      ? 'Saving…'
+                      : vault.scheduledDestroyAt
+                        ? 'Update schedule'
+                        : 'Schedule destruction'}
+                  </button>
+                  {vault.scheduledDestroyAt && (
+                    <button
+                      onClick={() => void saveSchedule(null)}
+                      disabled={savingSchedule}
+                      className="min-h-11 border border-vault-danger/30 px-3 text-xs font-medium text-vault-danger transition-colors hover:bg-vault-danger/10 disabled:opacity-40"
+                    >
+                      Cancel schedule
+                    </button>
+                  )}
+                </div>
+              </div>
+            </SettingsGroup>
+          </div>
+        );
+
       case 'activity':
         return (
           <SettingsGroup
@@ -382,18 +600,142 @@ export function VaultSettingsView({
           </SettingsGroup>
         );
 
+      case 'folders':
+        return (
+          <SettingsGroup
+            title="Folders"
+            description="Manage folders within this vault. Drag media onto a folder in the vault to move it."
+          >
+            <div className="space-y-3 p-4" data-setting="folders">
+              <p className="text-xs text-vault-muted">
+                {vault.folders?.length ? vault.folders.length : 0} folder(s)
+              </p>
+              <form
+                className="flex gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const name = folderName.trim();
+                  if (!name || folderBusy) return;
+                  setFolderBusy('create');
+                  void createFolder(name)
+                    .then(() => {
+                      setFolderName('');
+                      showToast('success', `Folder “${name}” created`);
+                    })
+                    .catch((error: unknown) => {
+                      showToast('error', error instanceof Error ? error.message : 'Could not create folder');
+                    })
+                    .finally(() => setFolderBusy(null));
+                }}
+              >
+                <input
+                  value={folderName}
+                  onChange={(event) => setFolderName(event.target.value)}
+                  placeholder="New folder name"
+                  aria-label="New folder name"
+                  className="min-h-11 min-w-0 flex-1 border border-vault-border bg-vault-elevated px-3 text-sm text-vault-text placeholder:text-vault-muted/60 focus:border-vault-muted focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!folderName.trim() || folderBusy !== null}
+                  className="min-h-11 flex-shrink-0 bg-vault-accent px-3 text-xs font-medium text-vault-bg transition-opacity hover:opacity-90 disabled:opacity-30"
+                >
+                  {folderBusy === 'create' ? 'Adding…' : 'Add folder'}
+                </button>
+              </form>
+              {(vault.folders ?? []).length === 0 ? (
+                <p className="text-xs text-vault-muted">No folders yet.</p>
+              ) : (
+                <ul className="divide-y divide-vault-border border border-vault-border">
+                  {(vault.folders ?? []).map((folder) => {
+                    const renaming = renamingId === folder.folderId;
+                    return (
+                      <li key={folder.folderId} className="flex items-center gap-2 px-3 py-2">
+                        {renaming ? (
+                          <input
+                            value={renameValue}
+                            onChange={(event) => setRenameValue(event.target.value)}
+                            aria-label={`Rename ${folder.name}`}
+                            className="min-h-11 min-w-0 flex-1 border border-vault-border bg-vault-elevated px-2 text-sm text-vault-text focus:outline-none"
+                          />
+                        ) : (
+                          <p className="min-w-0 flex-1 truncate text-sm text-vault-text">{folder.name}</p>
+                        )}
+                        {renaming ? (
+                          <button
+                            type="button"
+                            disabled={folderBusy !== null}
+                            onClick={() => {
+                              const name = renameValue.trim();
+                              if (!name) return;
+                              setFolderBusy(folder.folderId);
+                              void renameFolder(folder.folderId, name)
+                                .then(() => {
+                                  setRenamingId(null);
+                                  showToast('success', 'Folder renamed');
+                                })
+                                .catch((error: unknown) => {
+                                  showToast('error', error instanceof Error ? error.message : 'Could not rename folder');
+                                })
+                                .finally(() => setFolderBusy(null));
+                            }}
+                            className="min-h-11 px-2 text-xs font-medium text-vault-text hover:bg-vault-elevated disabled:opacity-40"
+                          >
+                            Save
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenamingId(folder.folderId);
+                              setRenameValue(folder.name);
+                            }}
+                            className="min-h-11 px-2 text-xs text-vault-muted hover:bg-vault-elevated hover:text-vault-text"
+                          >
+                            Rename
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={folderBusy !== null}
+                          onClick={() => {
+                            setFolderBusy(folder.folderId);
+                            void deleteFolder(folder.folderId)
+                              .then(() => showToast('success', `Folder “${folder.name}” deleted`))
+                              .catch((error: unknown) => {
+                                showToast('error', error instanceof Error ? error.message : 'Could not delete folder');
+                              })
+                              .finally(() => setFolderBusy(null));
+                          }}
+                          className="min-h-11 px-2 text-xs text-vault-danger hover:bg-vault-danger/10 disabled:opacity-40"
+                        >
+                          Delete
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </SettingsGroup>
+        );
+
       case 'archive':
         return (
           <SettingsGroup
-            title="Backup archive"
-            description="Deleted media is preserved in an administrator-only archive."
+            title="Trash"
+            description="Deleted media stays in Trash for 30 days, then is permanently deleted. You can restore it before it expires or delete it right away."
           >
             <SettingsRow
-              anchor="archive"
-              icon={<Archive size={18} />}
-              title="Open backup archive"
-              summary="Request time-limited access to view or download archived media"
-              onClick={onOpenArchive}
+              anchor="trash"
+              icon={<Trash2 size={18} />}
+              title="Open Trash"
+              summary={
+                vault.trashCount
+                  ? `${vault.trashCount} item(s) in Trash — restore or delete now`
+                  : 'Items you delete from this vault appear here'
+              }
+              onClick={onOpenTrash}
             />
           </SettingsGroup>
         );
@@ -403,13 +745,13 @@ export function VaultSettingsView({
           <>
             <SettingsGroup
               title="Danger zone"
-              description="Media is moved to the secure archive, never destroyed. These actions cannot be undone from the app."
+              description="Move all media to Trash or permanently destroy this vault. These actions affect everyone with access to this vault."
               danger
             >
               <SettingsRow
-                anchor="archive-all"
-                title="Archive all media"
-                summary={`Moves all ${vault.media.length} item(s) to the backup archive. The vault itself stays.`}
+                anchor="trash-all"
+                title="Move all media to Trash"
+                summary={`Moves all ${vault.media.length} active item(s) to Trash. You can restore them within 30 days.`}
                 align="start"
                 trailing={
                   <button
@@ -417,14 +759,14 @@ export function VaultSettingsView({
                     disabled={vault.media.length === 0}
                     className="min-h-11 flex-shrink-0 border border-vault-danger/30 px-3 text-[10px] font-medium text-vault-danger transition-colors hover:bg-vault-danger/10 disabled:opacity-30"
                   >
-                    Archive
+                    Move to Trash
                   </button>
                 }
               />
               <SettingsRow
                 anchor="destroy-vault"
                 title="Destroy vault"
-                summary="Removes the vault and its share link. Its media stays in the secure archive."
+                summary="Permanently removes the vault, its media and its share link."
                 destructive
                 align="start"
                 trailing={
@@ -447,17 +789,19 @@ export function VaultSettingsView({
       ? 'Vault details'
       : activeSection === 'security'
         ? 'Security'
-        : activeSection === 'activity'
-          ? 'Activity & history'
-          : activeSection === 'access'
-            ? 'Access & devices'
-            : activeSection === 'export'
-              ? 'Export'
-              : activeSection === 'storage'
-                ? 'App & cache'
-                : activeSection === 'archive'
-                  ? 'Backup archive'
-                  : 'Danger zone';
+        : activeSection === 'recovery'
+          ? 'Recovery & destruction'
+          : activeSection === 'activity'
+            ? 'Activity & history'
+            : activeSection === 'access'
+              ? 'Access & devices'
+              : activeSection === 'export'
+                ? 'Export'
+                : activeSection === 'storage'
+                  ? 'App & cache'
+                  : activeSection === 'archive'
+                    ? 'Trash'
+                    : 'Danger zone';
 
   const homePanel = (
     <div className={`flex min-h-0 flex-1 flex-col ${isDesktop ? 'h-full' : ''}`}>
@@ -575,20 +919,20 @@ export function VaultSettingsView({
       <DangerConfirmDialog
         open={confirmClearAll}
         onOpenChange={setConfirmClearAll}
-        title={`Move all ${vault.media.length} media item(s) to the archive?`}
-        description="Every file leaves this vault and is preserved in the administrator-only backup archive. The vault and its settings remain."
+        title={`Move all ${vault.media.length} media item(s) to Trash?`}
+        description="Every active item moves to Trash, where it stays recoverable for 30 days before being permanently deleted. The vault and its settings remain."
         consequences={[
-          `${vault.media.length} media file(s) will leave this vault`,
-          'The original Cloudinary assets are preserved, not destroyed',
+          `${vault.media.length} media file(s) will leave this vault and move to Trash`,
+          'Items can be restored from Trash within 30 days',
           'Selected-only share links will become empty',
-          'Restoring items requires an administrator-approved backup request',
+          'After 30 days, or if you choose Delete now, items are permanently deleted',
         ]}
-        phrase="ARCHIVE ALL"
-        confirmLabel="Archive all media"
+        phrase="MOVE TO TRASH"
+        confirmLabel="Move all to Trash"
         onConfirm={async () => {
           await onDeleteAll();
           setConfirmClearAll(false);
-          showToast('success', 'All media moved to the archive');
+          showToast('success', 'All media moved to Trash');
         }}
       />
 
@@ -596,10 +940,10 @@ export function VaultSettingsView({
         open={confirmDestroy}
         onOpenChange={setConfirmDestroy}
         title={`Destroy “${vault.name}” forever?`}
-        description="The vault, configured security settings, and public share link will be permanently removed. Its media is moved to the secure archive first."
+        description="The vault, its media, configured security settings and public share link will be permanently removed and you will lose access to it."
         consequences={[
           `The vault “${vault.name}” will be removed from the server`,
-          `${vault.media.length} media file(s) will be preserved in the secure archive`,
+          `${vault.media.length} media file(s) will no longer be accessible`,
           'The public share link will stop working immediately',
           'You will not be able to unlock this vault again',
         ]}
