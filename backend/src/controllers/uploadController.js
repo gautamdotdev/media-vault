@@ -32,7 +32,7 @@ async function assertVaultExists(vaultId) {
  * legacy response shape (plus `job_id`).
  */
 export const getUploadSignature = asyncHandler(async (req, res) => {
-  const { vaultId, fileName, fileSize, resourceType = "auto" } = req.body;
+  const { vaultId, fileName, fileSize, resourceType = "auto", folderId = null } = req.body;
 
   assertVaultId(vaultId);
   await assertVaultExists(vaultId);
@@ -53,6 +53,7 @@ export const getUploadSignature = asyncHandler(async (req, res) => {
         fileName,
         fileSize: size,
         resourceType: normalizeResourceType(resourceType),
+        folderId,
       },
     ],
   });
