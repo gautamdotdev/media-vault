@@ -12,16 +12,49 @@ export const adminReauthSchema = z.object({
   password: z.string().min(1).max(200),
 });
 
-export const adminAccountCreateSchema = z.object({
-  label: z.string().trim().min(1).max(120),
-  cloudName: z.string().trim().min(1).max(200),
-  apiKey: z.string().trim().min(1).max(300),
-  apiSecret: z.string().trim().min(1).max(300),
-  priority: z.coerce.number().int().min(0).max(10000).optional(),
-  weight: z.coerce.number().min(0).max(1000).optional(),
-  capacityBytes: z.coerce.number().min(0).nullable().optional(),
-  maxFileBytes: z.coerce.number().min(0).nullable().optional(),
-});
+export const adminAccountCreateSchema = z
+  .object({
+    provider: z.enum(["cloudinary", "r2"]).default("cloudinary"),
+    label: z.string().trim().min(1).max(120),
+    // Cloudinary fields
+    cloudName: z.string().trim().min(1).max(200).optional(),
+    apiKey: z.string().trim().min(1).max(300).optional(),
+    apiSecret: z.string().trim().min(1).max(300).optional(),
+    // R2 / S3-compatible fields
+    bucket: z.string().trim().min(1).max(200).optional(),
+    region: z.string().trim().min(1).max(80).optional(),
+    endpoint: z.string().trim().url().max(500).optional(),
+    publicBaseUrl: z.string().trim().url().max(500).optional().or(z.literal("")),
+    accessKeyId: z.string().trim().min(1).max(300).optional(),
+    secretAccessKey: z.string().trim().min(1).max(300).optional(),
+    priority: z.coerce.number().int().min(0).max(10000).optional(),
+    weight: z.coerce.number().min(0).max(1000).optional(),
+    capacityBytes: z.coerce.number().min(0).nullable().optional(),
+    maxFileBytes: z.coerce.number().min(0).nullable().optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.provider === "cloudinary") {
+      for (const field of ["cloudName", "apiKey", "apiSecret"]) {
+        if (!value[field]) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: `${field} is required for Cloudinary accounts`,
+          });
+        }
+      }
+    } else {
+      for (const field of ["bucket", "endpoint", "accessKeyId", "secretAccessKey"]) {
+        if (!value[field]) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: `${field} is required for Cloudflare R2 accounts`,
+          });
+        }
+      }
+    }
+  });
 
 export const adminAccountUpdateSchema = z.object({
   label: z.string().trim().min(1).max(120).optional(),
@@ -30,6 +63,10 @@ export const adminAccountUpdateSchema = z.object({
   weight: z.coerce.number().min(0).max(1000).optional(),
   capacityBytes: z.coerce.number().min(0).nullable().optional(),
   maxFileBytes: z.coerce.number().min(0).nullable().optional(),
+  bucket: z.string().trim().min(1).max(200).optional(),
+  region: z.string().trim().min(1).max(80).optional(),
+  endpoint: z.string().trim().url().max(500).optional(),
+  publicBaseUrl: z.string().trim().url().max(500).nullable().optional().or(z.literal("")),
 });
 
 export const adminAccountKeyParams = z.object({
@@ -37,14 +74,19 @@ export const adminAccountKeyParams = z.object({
 });
 
 export const adminRotateSchema = z.object({
-  apiKey: z.string().trim().min(1).max(300),
-  apiSecret: z.string().trim().min(1).max(300),
+  apiKey: z.string().trim().min(1).max(300).optional(),
+  apiSecret: z.string().trim().min(1).max(300).optional(),
+  accessKeyId: z.string().trim().min(1).max(300).optional(),
+  secretAccessKey: z.string().trim().min(1).max(300).optional(),
 });
 
 export const adminStorageSettingsSchema = z.object({
   strategy: z.enum(["fill-first", "least-used", "round-robin"]).optional(),
   fillThresholdPct: z.coerce.number().int().min(1).max(100).optional(),
   defaultAcceptingUploads: z.boolean().optional(),
+  replicationEnabled: z.boolean().optional(),
+  replicationCopies: z.coerce.number().int().min(1).max(5).optional(),
+  replicationTargetKeys: z.array(z.string().regex(accountKeyPattern)).max(50).optional(),
 });
 
 export const adminMigrationSchema = z.object({
@@ -60,7 +102,7 @@ export const adminVaultQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100000).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   search: z.string().max(200).optional(),
-  status: z.enum(["active", "destroyed", "all"]).optional(),
+  status: z.enum(["active", "destroyed", "deleted", "all"]).optional(),
 });
 
 export const adminVaultParams = z.object({
@@ -113,6 +155,30 @@ export const adminAuditQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   action: z.string().max(100).optional(),
   adminVaultId: z.string().max(64).optional(),
+});
+
+export const adminBackupCreateSchema = z.object({
+  note: z.string().trim().max(300).optional(),
+});
+
+export const adminBackupQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(100000).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const adminBackupParams = z.object({
+  backupId: z.string().min(1).max(100),
+});
+
+export const adminDeletedMediaQuerySchema = z.object({
+  vaultId: z.string().regex(vaultIdPattern).optional(),
+  page: z.coerce.number().int().min(1).max(100000).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  search: z.string().max(200).optional(),
+  status: z.enum(["deleted", "archived", "restored", "all"]).optional(),
+  moveState: z.enum(["pending", "moved", "failed", "kept", "all"]).optional(),
+  deletedVia: z.string().max(60).optional(),
+  sort: z.enum(["newest", "oldest", "largest"]).optional(),
 });
 
 // Archive admin schemas live next to the client archive schemas; re-export so
