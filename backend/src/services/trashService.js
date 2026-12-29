@@ -89,9 +89,9 @@ export async function restoreTrash({ vault, ids, req = null }) {
 }
 
 /**
- * Permanently remove media from the user's vault while preserving the file and
- * a record for administrators ("deleted media" view). Used by Delete now and by
- * the 30-day trash expiration sweeper.
+ * Permanently remove trashed media from the user's vault and provider storage,
+ * while retaining metadata for the administrator's deleted-media view.
+ * Used by Delete now and by the 30-day trash expiration sweeper.
  */
 export async function permanentlyDeleteMedia({
   vault,
@@ -106,6 +106,7 @@ export async function permanentlyDeleteMedia({
     via,
     req,
     keepInPlace: true,
+    deleteFromStorage: true,
   });
   return { deleted: mediaItems.length };
 }
@@ -148,6 +149,7 @@ export async function purgeExpiredTrash({ limitVaults = 20 } = {}) {
       mediaItems: expired,
       via: "trash_expired",
       keepInPlace: true,
+      deleteFromStorage: true,
     });
     deleted += expired.length;
   }

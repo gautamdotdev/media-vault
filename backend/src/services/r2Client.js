@@ -215,6 +215,15 @@ export async function r2PutObject(credentials, key, body, contentType = "applica
   return true;
 }
 
+export async function r2DeleteObject(credentials, key) {
+  const response = await r2Fetch(credentials, "DELETE", key);
+  if (response.status === 404) return true;
+  if (!response.ok) {
+    throw new AppError(`R2 delete failed (${response.status})`, 502, "STORAGE_DELETE_FAILED");
+  }
+  return true;
+}
+
 export async function r2GetObjectBuffer(credentials, key) {
   const url = presignR2Url(credentials, "GET", key, { expiresIn: 300 });
   const response = await fetch(url);

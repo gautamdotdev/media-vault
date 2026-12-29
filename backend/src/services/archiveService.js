@@ -12,6 +12,7 @@ import {
   signedDeliveryUrl,
   uploadFromUrl,
 } from "./cloudinaryClient.js";
+import { deleteProviderAsset } from "./providerClient.js";
 import { adjustAccountCounters } from "./storageAccountService.js";
 import { AppError } from "../utils/errors.js";
 
@@ -29,6 +30,7 @@ export async function archiveMedia({
   batchId = null,
   req = null,
   keepInPlace = false,
+  deleteFromStorage = false,
 }) {
   if (!mediaItems?.length) return { archived: [], skipped: 0 };
 
@@ -60,6 +62,7 @@ export async function archiveMedia({
       replicas: media.replicas || [],
       resourceType: media.resourceType || media.type,
       moveState: keepInPlace ? "kept" : originalPublicId ? "pending" : "moved",
+      storageDeleteStatus: deleteFromStorage ? "pending" : null,
       deletedAt: now,
       deletedVia: via,
       deleteBatchId: batch,
@@ -82,6 +85,77 @@ export async function archiveMedia({
     }
   }
 
+  let recordsForDeletion = [];
+  if (deleteFromStorage) {
+    recordsForDeletion = await ArchivedMedia.find({
+      vaultId: vault.vaultId,
+      originalMediaId: { $in: mediaItems.map((media) => media._id.toString()) },
+    });
+    const recordsByMediaId = new Map(recordsForDeletion.map((record) => [record.originalMediaId, record]));
+    const deletionFailures = [];
+    for (const media of mediaItems) {
+      const record = recordsByMediaId.get(media._id.toString());
+      if (!record) {
+        deletionFailures.push(`${media.name}: archive record was not created`);
+        continue;
+      }
+      const assets = [
+        {
+          storageAccountKey: media.storageAccountKey || "default",
+          publicId: media.cloudinaryPublicId,
+          resourceType: media.resourceType || media.type,
+        },
+        ...(media.replicas || []).map((replica) => ({
+          storageAccountKey: replica.storageAccountKey || "default",
+          publicId: replica.publicId,
+          resourceType: replica.resourceType || media.resourceType || media.type,
+        })),
+      ].filter((asset) => asset.publicId);
+      const uniqueAssets = [
+        ...new Map(
+          assets.map((asset) => [
+            `${asset.storageAccountKey}:${asset.publicId}`,
+            asset,
+          ]),
+        ).values(),
+      ];
+
+      try {
+        for (const asset of uniqueAssets) {
+          await deleteProviderAsset(asset.storageAccountKey, asset.publicId, {
+            resourceType: asset.resourceType,
+          });
+        }
+        await ArchivedMedia.updateOne(
+          { _id: record._id },
+          {
+            $set: {
+              storageDeleteStatus: "deleted",
+              storageDeletedAt: new Date(),
+              storageDeleteError: null,
+              originalUrl: null,
+            },
+          },
+        );
+      } catch (error) {
+        const message = String(error?.message || "Provider deletion failed").slice(0, 500);
+        await ArchivedMedia.updateOne(
+          { _id: record._id },
+          { $set: { storageDeleteStatus: "failed", storageDeleteError: message } },
+        );
+        deletionFailures.push(`${media.name}: ${message}`);
+      }
+    }
+    if (deletionFailures.length) {
+      throw new AppError(
+        `Could not permanently delete ${deletionFailures.length} item(s) from storage. They remain in Trash; retry after fixing the storage issue.`,
+        502,
+        "STORAGE_DELETE_FAILED",
+        { failures: deletionFailures },
+      );
+    }
+  }
+
   const mediaIds = mediaItems.map((media) => media._id);
   const idStrings = mediaItems.map((media) => media._id.toString());
 
@@ -96,21 +170,39 @@ export async function archiveMedia({
   );
 
   const perAccount = new Map();
-  for (const doc of inserted) {
-    const current = perAccount.get(doc.storageAccountKey) || { bytes: 0, count: 0 };
-    current.bytes += doc.sizeBytes;
-    current.count += 1;
-    perAccount.set(doc.storageAccountKey, current);
+  const accountingDocs = deleteFromStorage ? recordsForDeletion : inserted;
+  for (const doc of accountingDocs) {
+    const add = (key, values) => {
+      const current = perAccount.get(key) || {};
+      for (const [field, value] of Object.entries(values)) {
+        current[field] = (current[field] || 0) + value;
+      }
+      perAccount.set(key, current);
+    };
+    if (deleteFromStorage) {
+      add(doc.storageAccountKey, {
+        trackedBytes: -doc.sizeBytes,
+        assetCount: -1,
+      });
+      for (const replica of doc.replicas || []) {
+        add(replica.storageAccountKey, {
+          trackedBytes: -(Number(replica.sizeBytes) || 0),
+          assetCount: -1,
+          replicaBytes: -(Number(replica.sizeBytes) || 0),
+          replicaCount: -1,
+        });
+      }
+    } else {
+      add(doc.storageAccountKey, {
+        trackedBytes: -doc.sizeBytes,
+        assetCount: -1,
+        archivedBytes: doc.sizeBytes,
+        archivedCount: 1,
+      });
+    }
   }
   await Promise.all(
-    [...perAccount.entries()].map(([key, value]) =>
-      adjustAccountCounters(key, {
-        trackedBytes: -value.bytes,
-        assetCount: -value.count,
-        archivedBytes: value.bytes,
-        archivedCount: value.count,
-      }),
-    ),
+    [...perAccount.entries()].map(([key, counters]) => adjustAccountCounters(key, counters)),
   );
 
   if (req) {
@@ -132,8 +224,8 @@ export async function archiveMedia({
     });
   }
 
-  // Best-effort move to authenticated delivery. Deleted-for-user records keep
-  // their original object in place so administrators can always view them.
+  // Best-effort move to authenticated delivery. Vault-destruction records keep
+  // their original object in place for administrator recovery.
   if (!keepInPlace) {
     void processArchiveMoves({ limit: 10, budgetMs: 6000 }).catch(() => {});
   }
@@ -208,6 +300,9 @@ export function grantCovers(grant, archivedId) {
 }
 
 export async function resolveArchiveAccess({ archived, grant, mode = "view" }) {
+  if (archived?.storageDeleteStatus === "deleted") {
+    throw new AppError("This media was permanently deleted from storage.", 410, "MEDIA_PERMANENTLY_DELETED");
+  }
   if (!grant) throw new AppError("No active backup access grant", 403, "GRANT_REQUIRED");
   if (!grantCovers(grant, archived._id)) {
     throw new AppError("This item is not covered by your access grant", 403, "GRANT_SCOPE");
@@ -219,7 +314,7 @@ export async function resolveArchiveAccess({ archived, grant, mode = "view" }) {
     throw new AppError("This grant does not allow viewing", 403, "VIEW_NOT_ALLOWED");
   }
 
-  // Deleted-for-user records keep the original object in place.
+  // Records kept in place for vault destruction still point at the original object.
   if (archived.moveState === "kept" && archived.originalUrl) {
     return {
       url: archived.originalUrl,
@@ -325,6 +420,9 @@ export function serializeArchivedMedia(doc) {
     deletedVia: source.deletedVia,
     deleteBatchId: source.deleteBatchId || null,
     status: source.status || "archived",
+    storageDeleteStatus: source.storageDeleteStatus || null,
+    storageDeletedAt: source.storageDeletedAt || null,
+    storageDeleteError: source.storageDeleteError || null,
     replicas: source.replicas || [],
     originalUrl: source.originalUrl || null,
     originalPublicId: source.originalPublicId || null,
@@ -375,6 +473,9 @@ export async function listArchiveForVault(
 export async function restoreArchivedMedia(archived, { req = null, targetAccountKey = null } = {}) {
   if (!archived || !["archived", "deleted"].includes(archived.status)) {
     throw new AppError("Deleted item not found", 404, "ARCHIVE_NOT_FOUND");
+  }
+  if (archived.storageDeleteStatus === "deleted") {
+    throw new AppError("This media was permanently deleted from storage and cannot be restored.", 410, "MEDIA_PERMANENTLY_DELETED");
   }
   const vault = await Vault.findOne({ vaultId: archived.vaultId, destroyedAt: null });
   if (!vault) {

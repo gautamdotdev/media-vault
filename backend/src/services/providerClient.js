@@ -1,17 +1,38 @@
 import { StorageAccount } from "../models/StorageAccount.js";
 import { AppError } from "../utils/errors.js";
-import { getAccountCredentials, findResource, signUpload, signedDeliveryUrl } from "./cloudinaryClient.js";
+import {
+  deleteAsset,
+  getAccountCredentials,
+  findResource,
+  signUpload,
+  signedDeliveryUrl,
+} from "./cloudinaryClient.js";
 import {
   presignR2Url,
   r2GetObjectBuffer,
   r2HeadBucket,
   r2HeadObject,
+  r2DeleteObject,
   r2PublicUrl,
   r2PutObject,
 } from "./r2Client.js";
 
 const UPLOAD_TTL_SECONDS = 60 * 60;
 const DOWNLOAD_TTL_SECONDS = 10 * 60;
+
+export async function deleteProviderAsset(accountKey, publicId, { resourceType = "image" } = {}) {
+  if (!publicId) return;
+  const credentials = await getAccountCredentials(accountKey);
+  if ((credentials.provider || "cloudinary") === "cloudinary") {
+    await deleteAsset(accountKey, publicId, { resourceType });
+    return;
+  }
+  if (credentials.provider === "r2") {
+    await r2DeleteObject(credentials, publicId);
+    return;
+  }
+  throw new AppError(`Unsupported storage provider for account ${accountKey}`, 400, "VALIDATION_ERROR");
+}
 
 export async function getAccountProvider(key) {
   if (!key || key === "default") return "cloudinary";

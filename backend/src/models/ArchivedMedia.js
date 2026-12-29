@@ -26,6 +26,13 @@ const archivedMediaSchema = new mongoose.Schema(
     },
     moveAttempts: { type: Number, default: 0 },
     moveError: { type: String, default: null },
+    storageDeleteStatus: {
+      type: String,
+      enum: ["pending", "deleted", "failed"],
+      default: null,
+    },
+    storageDeletedAt: { type: Date, default: null },
+    storageDeleteError: { type: String, default: null },
     deletedAt: { type: Date, default: Date.now, index: true },
     deletedVia: {
       type: String,

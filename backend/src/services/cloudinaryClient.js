@@ -251,6 +251,24 @@ export async function uploadFromUrl(key, sourceUrl, options = {}) {
   return call("upload", () => cloudinary.uploader.upload(sourceUrl, sdk));
 }
 
+export async function deleteAsset(key, publicId, { resourceType = "image" } = {}) {
+  const options = {
+    ...(await sdkOptions(key)),
+    resource_type: resourceType,
+    type: "upload",
+    invalidate: true,
+  };
+  const result = await call("delete", () => cloudinary.uploader.destroy(publicId, options));
+  if (result?.result !== "ok" && result?.result !== "not found") {
+    throw new AppError(
+      `Cloudinary did not confirm deletion of ${publicId}`,
+      502,
+      "STORAGE_DELETE_FAILED",
+    );
+  }
+  return result;
+}
+
 export async function privateDownloadUrl(
   key,
   publicId,
