@@ -49,10 +49,14 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 };
 
 export interface UploadSignatureResponse {
-  signature: string;
-  timestamp: number;
-  api_key: string;
-  cloud_name: string;
+  provider?: "cloudinary" | "r2";
+  signature?: string;
+  timestamp?: number;
+  api_key?: string;
+  cloud_name?: string;
+  upload_url?: string;
+  method?: string;
+  headers?: Record<string, string>;
   resource_type: string;
   public_id: string;
   chunked: boolean;
@@ -207,6 +211,7 @@ export interface UploadJob {
   fileSize: number;
   mimeType: string | null;
   resourceType: "image" | "video" | "auto";
+  folderId?: string | null;
   fingerprint?: string | null;
   storageAccountKey: string;
   publicId: string;
@@ -238,6 +243,7 @@ export interface UploadJobCreateInput {
   resourceType?: "image" | "video" | "auto";
   lastModified?: number;
   fingerprint?: string;
+  folderId?: string | null;
 }
 
 export interface CompleteUploadJobResult {
@@ -295,7 +301,7 @@ export interface ArchivedMediaItem {
   moveError?: string | null;
   deletedAt: string;
   deletedVia?: string;
-  status: "archived" | "restored";
+  status: "archived" | "deleted" | "restored";
   restoredAt?: string | null;
   createdAt: string;
 }
@@ -549,6 +555,7 @@ export const api = {
     batchId?: string | null;
     deviceId?: string | null;
     deviceName?: string | null;
+    folderId?: string | null;
     files: UploadJobCreateInput[];
   }): Promise<UploadJob[]> {
     const data = await request<{ jobs: UploadJob[] }>("/api/uploads/jobs", {
@@ -711,6 +718,126 @@ export const api = {
       { method: "DELETE", headers: authHeaders(vaultId) },
     );
     return data.request;
+  },
+
+  // ----------------------------------------------------------- Folders
+
+  async createFolder(vaultId: string, name: string): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/folders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+      body: JSON.stringify({ name }),
+    });
+    return data.vault;
+  },
+
+  async renameFolder(vaultId: string, folderId: string, name: string): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(
+      `/api/vaults/${vaultId}/folders/${encodeURIComponent(folderId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+        body: JSON.stringify({ name }),
+      },
+    );
+    return data.vault;
+  },
+
+  async deleteFolder(vaultId: string, folderId: string): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(
+      `/api/vaults/${vaultId}/folders/${encodeURIComponent(folderId)}`,
+      { method: "DELETE", headers: authHeaders(vaultId) },
+    );
+    return data.vault;
+  },
+
+  async moveMediaToFolder(
+    vaultId: string,
+    ids: string[],
+    folderId: string | null,
+  ): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/media/folder`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+      body: JSON.stringify({ ids, folderId }),
+    });
+    return data.vault;
+  },
+
+  // ------------------------------------------------------------- Trash
+
+  async getTrash(vaultId: string): Promise<{
+    items: MediaItem[];
+    count: number;
+    retentionDays: number;
+  }> {
+    return request(`/api/vaults/${vaultId}/trash`, { headers: authHeaders(vaultId) });
+  },
+
+  async restoreTrash(vaultId: string, ids: string[]): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/trash/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+      body: JSON.stringify({ ids }),
+    });
+    return data.vault;
+  },
+
+  async deleteTrashNow(vaultId: string, ids: string[]): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/trash/delete-now`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+      body: JSON.stringify({ ids }),
+    });
+    return data.vault;
+  },
+
+  async clearTrash(vaultId: string): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/trash`, {
+      method: "DELETE",
+      headers: authHeaders(vaultId),
+    });
+    return data.vault;
+  },
+
+  // --------------------------------------------------- Recovery + schedule
+
+  async requestEmailRecovery(vaultId: string, email?: string): Promise<{ success: boolean; message: string }> {
+    return request("/api/vaults/recovery/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ vaultId, ...(email ? { email } : {}) }),
+    });
+  },
+
+  async verifyEmailRecovery(
+    vaultId: string,
+    code: string,
+    newPassword: string,
+  ): Promise<BiometricSessionResult> {
+    return request("/api/vaults/recovery/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ vaultId, code, newPassword }),
+    });
+  },
+
+  async setRecoveryEmail(vaultId: string, recoveryEmail: string | null): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/recovery-email`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+      body: JSON.stringify({ recoveryEmail: recoveryEmail ?? "" }),
+    });
+    return data.vault;
+  },
+
+  async updateDestructionSchedule(vaultId: string, scheduledFor: string | null): Promise<Vault> {
+    const data = await request<{ vault: Vault }>(`/api/vaults/${vaultId}/destruction-schedule`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...authHeaders(vaultId) },
+      body: JSON.stringify({ scheduledFor }),
+    });
+    return data.vault;
   },
 
   async toggleStar(vaultId: string, mediaId: string): Promise<Vault> {
