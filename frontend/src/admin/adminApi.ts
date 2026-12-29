@@ -8,6 +8,7 @@ import type {
 import type { Vault } from "@/components/vault/types";
 import { apiUrl } from "@/lib/api";
 import { getDeviceHeaders } from "@/lib/deviceInfo";
+import { authHeaders } from "@/lib/session";
 import {
   clearAdminSession,
   clearReauthToken,
@@ -408,12 +409,13 @@ function queryString(params?: Record<string, QueryValue>): string {
 interface RequestOptions {
   auth?: boolean;
   reauth?: boolean;
+  vaultId?: string;
 }
 
 async function adminRequest<T>(
   path: string,
   init: RequestInit = {},
-  { auth = true, reauth = false }: RequestOptions = {},
+  { auth = true, reauth = false, vaultId }: RequestOptions = {},
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -433,6 +435,17 @@ async function adminRequest<T>(
       });
     }
     headers.set("X-Admin-Token", token);
+  }
+
+  if (vaultId) {
+    const token = authHeaders(vaultId).Authorization;
+    if (!token) {
+      throw new AdminApiError("Unlock this admin vault before opening the admin console.", {
+        status: 401,
+        code: "VAULT_SESSION_REQUIRED",
+      });
+    }
+    headers.set("Authorization", token);
   }
 
   if (reauth) {
@@ -504,6 +517,14 @@ export const adminApi = {
       { auth: false },
     );
     return result;
+  },
+
+  async loginFromVaultSession(vaultId: string): Promise<AdminLoginResult> {
+    return adminRequest<AdminLoginResult & { success: boolean }>(
+      "/api/admin/auth/from-vault",
+      { method: "POST" },
+      { auth: false, vaultId },
+    );
   },
 
   async me(): Promise<AdminMeResult> {

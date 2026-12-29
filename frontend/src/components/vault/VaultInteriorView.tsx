@@ -22,7 +22,7 @@ import { useVaultActions } from '@/hooks/useVaultActions';
 import { uploadV2Enabled } from '@/lib/upload/uploadConfig';
 import type { Vault, FilterOption, SortOption, ViewMode, ShareAction } from './types';
 import { adminApi, AdminApiError } from '../../admin/adminApi';
-import { persistOpenedVaultSession } from '@/lib/openAdminVault';
+import { setAdminSession } from '../../admin/adminSession';
 
 
 
@@ -242,17 +242,10 @@ function VaultInteriorContent({
   const openVaultAsAdmin = useCallback(async () => {
     setMenuOpen(false);
     try {
-      const result = await adminApi.openVault(vaultId);
-      if (!result.token || !result.expiresAt || !result.vault) {
-        throw new Error('Vault session could not be opened');
-      }
-      await persistOpenedVaultSession({
-        vault: result.vault,
-        token: result.token,
-        expiresAt: result.expiresAt,
-      });
-      showToast('success', 'Vault session opened as admin');
-      window.location.assign(`/vault/${result.vault.id}`);
+      const result = await adminApi.loginFromVaultSession(vaultId);
+      setAdminSession(result);
+      showToast('success', 'Admin console session opened');
+      window.location.assign('/admin');
     } catch (error: unknown) {
       const code = error instanceof AdminApiError ? error.code : null;
       let message = 'Failed to open vault as admin';

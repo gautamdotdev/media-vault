@@ -42,10 +42,35 @@ export const login = asyncHandler(async (req, res) => {
     ip: getClientIp(req),
     userAgent: req.headers["user-agent"] || null,
   });
+  req.admin = { vaultId: vault.vaultId };
 
   await recordAdminAudit(req, {
     action: "admin_login",
     target: { type: "vault", id: vaultId },
+    details: { sessionIdleMinutes: session.idleMinutes, sessionMaxHours: session.maxHours },
+  });
+
+  res.json({
+    success: true,
+    ...session,
+    reauthTtlSeconds: REAUTH_TTL_SECONDS,
+    destructiveActionsRequireReauth: true,
+  });
+});
+
+export const loginFromVaultSession = asyncHandler(async (req, res) => {
+  assertAdminFeature();
+  await assertAdminVault(req.vaultId);
+
+  const vault = await getAdminVault(req.vaultId);
+  const session = await createAdminSession(vault, {
+    ip: getClientIp(req),
+    userAgent: req.headers["user-agent"] || null,
+  });
+
+  await recordAdminAudit(req, {
+    action: "admin_login_from_vault_session",
+    target: { type: "vault", id: vault.vaultId },
     details: { sessionIdleMinutes: session.idleMinutes, sessionMaxHours: session.maxHours },
   });
 

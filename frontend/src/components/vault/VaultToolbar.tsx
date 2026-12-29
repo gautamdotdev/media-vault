@@ -114,7 +114,7 @@ export function VaultToolbar({
         {isAdmin ? (
           <MenuRow
             icon={<HardDrive size={18} />}
-            label="Open as admin"
+            label="Open admin console"
             onClick={onOpenAsAdmin}
           />
         ) : (

@@ -43,6 +43,7 @@ import {
   updateStorageSettings,
 } from "../controllers/adminController.js";
 import {
+  loginFromVaultSession,
   login,
   logout,
   me,
@@ -50,6 +51,7 @@ import {
   refresh,
 } from "../controllers/adminAuthController.js";
 import { requireAdmin, requireAdminReauth } from "../middleware/adminAuthMiddleware.js";
+import { requireSession } from "../middleware/authMiddleware.js";
 import { adminLimiter } from "../middleware/vaultRateLimiter.js";
 import { validate } from "../middleware/validate.js";
 import {
@@ -85,6 +87,7 @@ const router = express.Router();
 
 // Public (rate-limited) admin authentication.
 router.post("/auth/login", adminLimiter, validate({ body: adminLoginSchema }), login);
+router.post("/auth/from-vault", adminLimiter, requireSession, loginFromVaultSession);
 
 // Everything below requires a live, server-tracked admin session.
 router.use(requireAdmin);
