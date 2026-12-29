@@ -42,6 +42,13 @@ const booleanFromEnv = (name, fallback = false) => {
   return ["1", "true", "yes", "on"].includes(String(raw).toLowerCase());
 };
 
+const UPLOAD_FILE_HARD_MAX_BYTES = 5 * 1024 * 1024 * 1024;
+const vpsEnabled = booleanFromEnv("VPS", false);
+const configuredUploadMaxBytes = numberFromEnv(
+  "MAX_UPLOAD_FILE_BYTES",
+  vpsEnabled ? UPLOAD_FILE_HARD_MAX_BYTES : 500 * 1024 * 1024,
+);
+
 const adminVaultIds = String(process.env.ADMIN_VAULT_IDS || "")
   .split(",")
   .map((id) => id.trim())
@@ -70,6 +77,11 @@ if (!bcryptCostIsValid) {
 export const env = {
   nodeEnv: process.env.NODE_ENV || "development",
   isProduction,
+  vpsEnabled,
+  maxUploadFileBytes: Math.min(
+    UPLOAD_FILE_HARD_MAX_BYTES,
+    Math.max(1, configuredUploadMaxBytes),
+  ),
   port: Number(process.env.PORT || 5000),
   mongoUri: process.env.MONGO_URI,
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME,

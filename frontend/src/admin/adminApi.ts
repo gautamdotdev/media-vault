@@ -107,6 +107,10 @@ export interface AdminStorageSettings {
     admin: number;
   };
   rateLimitExemptVaultIds: string[];
+  maxUploadFileBytes: number;
+  uploadMaxFileBytesOverride: number | null;
+  defaultMaxUploadFileBytes: number;
+  vpsEnabled: boolean;
   roundRobinCursor?: number;
   replicationEnabled: boolean;
   replicationCopies: number;
@@ -667,6 +671,7 @@ export const adminApi = {
         | "secondaryServerUrl"
         | "rateLimits"
         | "rateLimitExemptVaultIds"
+        | "uploadMaxFileBytesOverride"
       >
     >,
   ): Promise<AdminStorageSettings> {

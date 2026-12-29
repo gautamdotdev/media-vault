@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Upload, X, Check, FileImage, FileVideo } from 'lucide-react';
 import heic2any from 'heic2any';
+import { getMaxUploadFileBytes } from '@/lib/api';
+import { formatBytes } from '@/lib/upload/uploadEngine';
 import type { UploadStage, UploadProgress } from '@/lib/upload/uploadEngine';
 import { useOriginalQualityPreference } from '@/lib/upload/uploadPreferences';
 import { UploadQualityToggle } from './UploadQualityToggle';
@@ -55,12 +57,6 @@ function ImageThumbPreview({ file }: { file: File }) {
   return <img src={thumbUrl} alt="" className="w-full h-full object-cover" />;
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 export function UploadView({ onClose, onUpload, initialFiles = [], folders = [], initialFolderId = null }: {
   onClose: () => void;
   onUpload: (
@@ -84,7 +80,16 @@ export function UploadView({ onClose, onUpload, initialFiles = [], folders = [],
 
   const handleFiles = async (newFiles: FileList | null | File[]) => {
     if (!newFiles) return;
-    const array = Array.isArray(newFiles) ? newFiles : Array.from(newFiles);
+    const maxFileSize = getMaxUploadFileBytes();
+    const selectedFiles = Array.isArray(newFiles) ? newFiles : Array.from(newFiles);
+    const oversizedFiles = selectedFiles.filter((file) => file.size > maxFileSize);
+    const array = selectedFiles.filter((file) => file.size <= maxFileSize);
+    setUploadError(
+      oversizedFiles.length
+        ? `${oversizedFiles.length} file${oversizedFiles.length === 1 ? '' : 's'} exceed the ${formatBytes(maxFileSize)} per-file limit.`
+        : null,
+    );
+    if (!array.length) return;
     setConverting(true);
     const processedFiles: File[] = [];
 
@@ -236,7 +241,7 @@ export function UploadView({ onClose, onUpload, initialFiles = [], folders = [],
             >
               <Upload size={24} className="mx-auto text-vault-muted mb-3" />
               <p className="text-sm text-vault-text">Drop files here or click to browse</p>
-              <p className="text-xs text-vault-muted mt-1">JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max</p>
+              <p className="text-xs text-vault-muted mt-1">JPG, PNG, GIF, HEIC, MP4, MOV · {formatBytes(getMaxUploadFileBytes())} max per file</p>
               <input ref={inputRef} type="file" multiple accept="image/*,video/*,.heic,.heif" className="hidden" onChange={e => void handleFiles(e.target.files)} />
             </div>
           </>

@@ -115,6 +115,13 @@ export const adminStorageSettingsSchema = z.object({
     .array(z.string().trim().min(4).max(64).regex(/^[A-Za-z0-9_-]+$/))
     .max(1000)
     .optional(),
+  uploadMaxFileBytesOverride: z
+    .coerce.number()
+    .int()
+    .min(1)
+    .max(5 * 1024 * 1024 * 1024)
+    .nullable()
+    .optional(),
   replicationEnabled: z.boolean().optional(),
   replicationCopies: z.coerce.number().int().min(1).max(5).optional(),
   replicationTargetKeys: z.array(z.string().regex(accountKeyPattern)).max(50).optional(),

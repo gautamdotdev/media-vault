@@ -57,7 +57,7 @@ export async function buildProviderUploadSignature(accountKey, job) {
       chunked: job.chunked,
       chunk_size: job.chunkSize || 6 * 1024 * 1024,
       total_chunks: job.totalChunks || 1,
-      max_file_size: 500 * 1024 * 1024,
+      max_file_size: job.fileSize,
       signatureExpiresAt: new Date(Date.now() + UPLOAD_TTL_SECONDS * 1000).toISOString(),
       job_id: job.jobId,
     };
@@ -76,7 +76,7 @@ export async function buildProviderUploadSignature(accountKey, job) {
     chunked: false,
     chunk_size: 0,
     total_chunks: 1,
-    max_file_size: 500 * 1024 * 1024,
+    max_file_size: job.fileSize,
     signatureExpiresAt: new Date(Date.now() + UPLOAD_TTL_SECONDS * 1000).toISOString(),
     job_id: job.jobId,
   };

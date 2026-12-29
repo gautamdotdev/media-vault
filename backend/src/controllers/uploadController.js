@@ -12,11 +12,12 @@ import {
   assertVaultId,
   buildSignature,
   createJobs,
+  getMaxUploadFileBytes,
   normalizeResourceType,
   parseFileSize,
 } from "../services/uploadJobService.js";
 import { findResource, signUpload, getAccountCredentials } from "../services/cloudinaryClient.js";
-import { pickAccountForUpload } from "../services/storageRouter.js";
+import { getStorageSettingsDoc, pickAccountForUpload } from "../services/storageRouter.js";
 
 export { MAX_FILE_SIZE, CHUNK_SIZE, SINGLE_UPLOAD_THRESHOLD, MAX_CHUNKS };
 
@@ -41,12 +42,14 @@ export const getUploadSignature = asyncHandler(async (req, res) => {
     throw new AppError("fileName is required", 400, "VALIDATION_ERROR");
   }
 
-  const size = parseFileSize(fileSize);
+  const storageSettings = await getStorageSettingsDoc();
+  const size = parseFileSize(fileSize, getMaxUploadFileBytes(storageSettings));
   const [job] = await createJobs({
     vaultId,
     batchId: null,
     deviceId: req.headers["x-client-device-id"] || null,
     deviceName: req.headers["x-client-device-name"] || null,
+    configuredStorageSettings: storageSettings,
     files: [
       {
         clientId: `legacy_${crypto.randomUUID()}`,
@@ -79,7 +82,10 @@ export const getChunkedUploadSignature = asyncHandler(async (req, res) => {
     throw new AppError("Invalid chunkIndex", 400, "VALIDATION_ERROR");
   }
 
-  const size = parseFileSize(fileSize);
+  const size = parseFileSize(
+    fileSize,
+    getMaxUploadFileBytes(await getStorageSettingsDoc()),
+  );
   const expectedChunks = Math.max(1, Math.ceil(size / CHUNK_SIZE));
   if (chunkCount !== expectedChunks) {
     throw new AppError("totalChunks does not match fileSize", 400, "VALIDATION_ERROR");

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Clock, Database, HardDrive, Loader2, MonitorSmartphone, RefreshCw, Settings2, ShieldCheck, Timer, Trash2 } from "lucide-react";
-import { API_BASE, configureApiEndpoints } from "@/lib/api";
+import { API_BASE, configureApiEndpoints, setMaxUploadFileBytes } from "@/lib/api";
 import { getAdminSnapshot, subscribeAdminSession } from "../adminSession";
 import { getAdminCacheStats } from "../adminCache";
-import { formatDuration, formatRelative } from "../format";
+import { formatBytes, formatDuration, formatRelative } from "../format";
 import { adminApi, type AdminStorageSettings } from "../adminApi";
 import {
   clearAdminConsoleCache,
@@ -27,6 +27,9 @@ export function SettingsPanel() {
   const [report, setReport] = useState<CacheReport | null>(null);
   const [consoleCache, setConsoleCache] = useState(() => getAdminCacheStats());
   const [busy, setBusy] = useState<"console" | "media" | "reload" | null>(null);
+  const [storageSettings, setStorageSettings] = useState<AdminStorageSettings | null>(null);
+  const [storageSettingsLoading, setStorageSettingsLoading] = useState(true);
+  const [storageSettingsError, setStorageSettingsError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setReport(await getCacheReport());
@@ -51,6 +54,28 @@ export function SettingsPanel() {
     );
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void adminApi
+      .getStorageSettings()
+      .then((settings) => {
+        if (active) setStorageSettings(settings);
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setStorageSettingsError(
+            loadError instanceof Error ? loadError.message : "Could not load admin settings",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setStorageSettingsLoading(false);
+      });
+    return () => {
+      active = false;
     };
   }, []);
 
@@ -137,8 +162,19 @@ export function SettingsPanel() {
         </div>
       </AdminCard>
 
-      <ApiServerSettings />
-      <RateLimitSettings />
+      {storageSettingsLoading && (
+        <AdminCard title="Server settings" description="Loading shared settings…">
+          <Loader2 size={14} className="animate-spin text-vault-muted" />
+        </AdminCard>
+      )}
+      {storageSettingsError && <AdminError>{storageSettingsError}</AdminError>}
+      {storageSettings && (
+        <>
+          <ApiServerSettings settings={storageSettings} />
+          <RateLimitSettings settings={storageSettings} />
+          <UploadSizeSettings settings={storageSettings} />
+        </>
+      )}
 
       <AdminCard
         title="Cache & local data"
@@ -208,36 +244,14 @@ export function SettingsPanel() {
   );
 }
 
-function ApiServerSettings() {
+function ApiServerSettings({ settings }: { settings: AdminStorageSettings }) {
   const { runDestructive, notify } = useAdminConsole();
-  const [serverUrls, setServerUrls] = useState({ primary: "", secondary: "" });
-  const [loading, setLoading] = useState(true);
+  const [serverUrls, setServerUrls] = useState({
+    primary: settings.primaryServerUrl || API_BASE,
+    secondary: settings.secondaryServerUrl || "",
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void adminApi
-      .getStorageSettings()
-      .then((settings) => {
-        if (!active) return;
-        setServerUrls({
-          primary: settings.primaryServerUrl || API_BASE,
-          secondary: settings.secondaryServerUrl || "",
-        });
-      })
-      .catch((loadError: unknown) => {
-        if (active) {
-          setError(loadError instanceof Error ? loadError.message : "Could not load API server URLs");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const save = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -291,9 +305,9 @@ function ApiServerSettings() {
           Build-time .env URL: {API_BASE || "same origin"} (default primary and final fallback)
         </div>
         <div className="sm:col-span-2">
-          <AdminButton type="submit" size="sm" disabled={loading || busy}>
-            {busy || loading ? <Loader2 size={13} className="animate-spin" /> : <Settings2 size={13} />}
-            {loading ? "Loading server URLs" : busy ? "Saving server URLs" : "Save server URLs"}
+          <AdminButton type="submit" size="sm" disabled={busy}>
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Settings2 size={13} />}
+            {busy ? "Saving server URLs" : "Save server URLs"}
           </AdminButton>
         </div>
       </form>
@@ -303,49 +317,19 @@ function ApiServerSettings() {
 
 type RateLimitValues = AdminStorageSettings["rateLimits"];
 
-function RateLimitSettings() {
+function RateLimitSettings({ settings }: { settings: AdminStorageSettings }) {
   const { runDestructive, notify } = useAdminConsole();
   const [values, setValues] = useState<RateLimitValues>({
-    general: 300,
-    access: 10,
-    sensitive: 30,
-    vault: 120,
-    uploadJob: 60,
-    admin: 20,
+    general: settings.rateLimits?.general ?? 300,
+    access: settings.rateLimits?.access ?? 10,
+    sensitive: settings.rateLimits?.sensitive ?? 30,
+    vault: settings.rateLimits?.vault ?? 120,
+    uploadJob: settings.rateLimits?.uploadJob ?? 60,
+    admin: settings.rateLimits?.admin ?? 20,
   });
-  const [exemptIds, setExemptIds] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [exemptIds, setExemptIds] = useState((settings.rateLimitExemptVaultIds || []).join("\n"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void adminApi
-      .getStorageSettings()
-      .then((settings) => {
-        if (!active) return;
-        setValues({
-          general: settings.rateLimits?.general ?? 300,
-          access: settings.rateLimits?.access ?? 10,
-          sensitive: settings.rateLimits?.sensitive ?? 30,
-          vault: settings.rateLimits?.vault ?? 120,
-          uploadJob: settings.rateLimits?.uploadJob ?? 60,
-          admin: settings.rateLimits?.admin ?? 20,
-        });
-        setExemptIds((settings.rateLimitExemptVaultIds || []).join("\n"));
-      })
-      .catch((loadError: unknown) => {
-        if (active) {
-          setError(loadError instanceof Error ? loadError.message : "Could not load rate limit settings");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const save = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -413,9 +397,84 @@ function RateLimitSettings() {
             className="min-h-24 w-full border border-vault-border bg-vault-bg px-3 py-2 font-mono text-xs text-vault-text outline-none focus:border-vault-muted"
           />
         </AdminField>
-        <AdminButton type="submit" size="sm" disabled={loading || busy}>
-          {loading || busy ? <Loader2 size={13} className="animate-spin" /> : <Settings2 size={13} />}
-          {loading ? "Loading rate limits" : busy ? "Saving rate limits" : "Save rate limits"}
+        <AdminButton type="submit" size="sm" disabled={busy}>
+          {busy ? <Loader2 size={13} className="animate-spin" /> : <Settings2 size={13} />}
+          {busy ? "Saving rate limits" : "Save rate limits"}
+        </AdminButton>
+      </form>
+    </AdminCard>
+  );
+}
+
+function UploadSizeSettings({ settings }: { settings: AdminStorageSettings }) {
+  const { runDestructive, notify } = useAdminConsole();
+  const [maxBytes, setMaxBytes] = useState(settings.maxUploadFileBytes);
+  const defaultBytes = settings.defaultMaxUploadFileBytes;
+  const vpsEnabled = settings.vpsEnabled;
+  const [useEnvironmentDefault, setUseEnvironmentDefault] = useState(
+    settings.uploadMaxFileBytesOverride === null,
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const uploadMaxFileBytesOverride = useEnvironmentDefault
+      ? null
+      : Math.round(maxBytes);
+    setBusy(true);
+    setError(null);
+    try {
+      const settings = await runDestructive(() =>
+        adminApi.updateStorageSettings({ uploadMaxFileBytesOverride }),
+      );
+      setMaxBytes(settings.maxUploadFileBytes);
+      setMaxUploadFileBytes(settings.maxUploadFileBytes);
+      notify("Upload size limit saved", "success");
+    } catch (saveError) {
+      const message =
+        saveError instanceof Error ? saveError.message : "Could not save upload size limit";
+      setError(message);
+      notify(message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AdminCard
+      title="Upload size limit"
+      description="Sets the maximum size for each file. The environment default is 500 MiB normally and 5 GiB when VPS=true."
+    >
+      {error && <AdminError>{error}</AdminError>}
+      <form onSubmit={(event) => void save(event)} className="space-y-3">
+        <label className="flex items-center gap-2 text-xs text-vault-text">
+          <input
+            type="checkbox"
+            checked={useEnvironmentDefault}
+            onChange={(event) => setUseEnvironmentDefault(event.target.checked)}
+            className="accent-vault-accent"
+          />
+          Use environment default{vpsEnabled ? " (VPS enabled)" : ""}
+        </label>
+        <AdminField
+          label="Maximum file size (MiB)"
+          hint={`Current effective limit: ${formatBytes(useEnvironmentDefault ? defaultBytes : maxBytes)}. Hard maximum: 5 GiB.`}
+        >
+          <AdminInput
+            type="number"
+            min={1}
+            max={5120}
+            step={1}
+            required
+            disabled={useEnvironmentDefault}
+            value={Math.round(maxBytes / (1024 * 1024))}
+            onChange={(event) => setMaxBytes(Number(event.target.value) * 1024 * 1024)}
+          />
+        </AdminField>
+        <AdminButton type="submit" size="sm" disabled={busy}>
+          {busy ? <Loader2 size={13} className="animate-spin" /> : <Settings2 size={13} />}
+          {busy ? "Saving upload limit" : "Save upload limit"}
         </AdminButton>
       </form>
     </AdminCard>

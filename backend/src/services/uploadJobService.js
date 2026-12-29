@@ -20,7 +20,7 @@ import {
   pickAccountForUpload,
 } from "./storageRouter.js";
 
-export const MAX_FILE_SIZE = 500 * 1024 * 1024;
+export const MAX_FILE_SIZE = 5 * 1024 * 1024 * 1024;
 export const CHUNK_SIZE = 6 * 1024 * 1024;
 export const SINGLE_UPLOAD_THRESHOLD = 20 * 1024 * 1024;
 export const MAX_CHUNKS = Math.ceil(MAX_FILE_SIZE / CHUNK_SIZE);
@@ -51,14 +51,18 @@ export function assertOwnedPublicId(publicId, vaultId) {
   return publicId;
 }
 
-export function parseFileSize(fileSize) {
+export function getMaxUploadFileBytes(settings = null) {
+  return settings?.uploadMaxFileBytesOverride ?? env.maxUploadFileBytes;
+}
+
+export function parseFileSize(fileSize, maxFileSize = env.maxUploadFileBytes) {
   const size = Number(fileSize);
   if (!Number.isFinite(size) || size <= 0) {
     throw new AppError("fileSize must be a positive number", 400, "VALIDATION_ERROR");
   }
-  if (size > MAX_FILE_SIZE) {
+  if (size > maxFileSize) {
     throw new AppError(
-      `File exceeds the maximum allowed size of ${MAX_FILE_SIZE / (1024 * 1024)}MB`,
+      `File exceeds the maximum allowed size of ${Math.floor(maxFileSize / (1024 * 1024))}MB`,
       413,
       "FILE_TOO_LARGE",
     );
@@ -110,7 +114,15 @@ export function serializeJob(job, { includeSignature = null } = {}) {
   };
 }
 
-export async function createJobs({ vaultId, batchId, deviceId, deviceName, folderId = null, files }) {
+export async function createJobs({
+  vaultId,
+  batchId,
+  deviceId,
+  deviceName,
+  folderId = null,
+  files,
+  configuredStorageSettings = null,
+}) {
   assertVaultId(vaultId);
   if (!Array.isArray(files) || !files.length) {
     throw new AppError("files array is required", 400, "VALIDATION_ERROR");
@@ -122,6 +134,8 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, folde
   const vault = await Vault.findOne({ vaultId, destroyedAt: null }).select("folders");
   if (!vault) throw new AppError("Vault not found", 404, "VAULT_NOT_FOUND");
   const folderIds = new Set((vault.folders || []).map((folder) => folder.folderId));
+  const storageSettings = configuredStorageSettings || (await getStorageSettingsDoc());
+  const maxFileSize = getMaxUploadFileBytes(storageSettings);
   const normalizedFiles = files.map((file) => {
     const clientId = String(file.clientId || "").slice(0, 100);
     if (!clientId) {
@@ -135,7 +149,7 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, folde
       file,
       clientId,
       uploadFolderId,
-      fileSize: parseFileSize(file.fileSize),
+      fileSize: parseFileSize(file.fileSize, maxFileSize),
       resourceType: normalizeResourceType(file.resourceType),
     };
   });
@@ -149,7 +163,6 @@ export async function createJobs({ vaultId, batchId, deviceId, deviceName, folde
         .map((item) => [item.clientId, item]),
     ).values(),
   ];
-  const storageSettings = jobsToCreate.length ? await getStorageSettingsDoc() : null;
   let primaryAccountKey = null;
   if (storageSettings?.primaryStorageAccountKey) {
     primaryAccountKey = await pickAccountForUpload({

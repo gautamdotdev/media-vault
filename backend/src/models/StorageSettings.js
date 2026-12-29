@@ -22,6 +22,12 @@ const storageSettingsSchema = new mongoose.Schema(
       admin: { type: Number, default: 20, min: 1, max: 100000 },
     },
     rateLimitExemptVaultIds: { type: [String], default: [] },
+    uploadMaxFileBytesOverride: {
+      type: Number,
+      default: null,
+      min: 1,
+      max: 5 * 1024 * 1024 * 1024,
+    },
     roundRobinCursor: { type: Number, default: 0 },
     // Replication: store multiple copies of every uploaded asset across
     // configured storage accounts/providers. `replicationCopies` is the total

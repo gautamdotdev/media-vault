@@ -1,4 +1,5 @@
 import cors from "cors";
+import compression from "compression";
 import express from "express";
 import { vaultRoutes } from "./routes/vaultRoutes.js";
 import {
@@ -20,7 +21,7 @@ import { dbMiddleware } from "./middleware/dbMiddleware.js";
 import { errorMiddleware } from "./middleware/errorMiddleware.js";
 import { attachRateLimitSettings, generalLimiter } from "./middleware/rateLimiters.js";
 import { getStorageSettingsDoc } from "./services/storageRouter.js";
-import { getConfigProblems, isConfigValid } from "./config/config.js";
+import { env, getConfigProblems, isConfigValid } from "./config/config.js";
 import mongoose from "mongoose";
 
 const app = express();
@@ -104,6 +105,7 @@ app.use(
   }),
 );
 
+app.use(compression({ level: 8, threshold: "1kb" }));
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
@@ -149,6 +151,8 @@ app.get("/api/runtime-config", async (_req, res, next) => {
       success: true,
       primaryServerUrl: settings.primaryServerUrl || null,
       secondaryServerUrl: settings.secondaryServerUrl || null,
+      maxUploadFileBytes:
+        settings.uploadMaxFileBytesOverride ?? env.maxUploadFileBytes,
     });
   } catch (error) {
     next(error);

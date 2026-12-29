@@ -145,6 +145,7 @@ export async function createBackup({ note = "", createdBy = null } = {}) {
         secondaryServerUrl: settings.secondaryServerUrl || null,
         rateLimits: settings.rateLimits,
         rateLimitExemptVaultIds: settings.rateLimitExemptVaultIds || [],
+        uploadMaxFileBytesOverride: settings.uploadMaxFileBytesOverride ?? null,
         replicationEnabled: Boolean(settings.replicationEnabled),
         replicationCopies: settings.replicationCopies || 2,
         replicationTargetKeys: settings.replicationTargetKeys || [],

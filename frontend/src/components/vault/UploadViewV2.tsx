@@ -11,7 +11,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { api, type UploadJob } from "@/lib/api";
+import { api, getMaxUploadFileBytes, type UploadJob } from "@/lib/api";
 import { formatBytes, type UploadProgress, type UploadStage } from "@/lib/upload/uploadEngine";
 import { useOriginalQualityPreference } from "@/lib/upload/uploadPreferences";
 import { useUploadV2Store, type UploadV2Item } from "@/lib/upload/v2/uploadV2Store";
@@ -119,9 +119,17 @@ export function UploadViewV2({
   const handleFiles = useCallback(
     (incoming: FileList | File[] | null) => {
       const prepared = prepareFiles(incoming);
-      if (prepared.length) {
-        addFiles(vaultId, prepared);
-        setUploadError(null);
+      const maxFileSize = getMaxUploadFileBytes();
+      const oversizedFiles = prepared.filter((file) => file.size > maxFileSize);
+      const acceptableFiles = prepared.filter((file) => file.size <= maxFileSize);
+      if (oversizedFiles.length) {
+        setUploadError(
+          `${oversizedFiles.length} file${oversizedFiles.length === 1 ? "" : "s"} exceed the ${formatBytes(maxFileSize)} per-file limit.`,
+        );
+      }
+      if (acceptableFiles.length) {
+        addFiles(vaultId, acceptableFiles);
+        if (!oversizedFiles.length) setUploadError(null);
         setNotice(null);
       }
     },
@@ -212,6 +220,12 @@ export function UploadViewV2({
     setRetryTarget(null);
     const file = incoming?.[0];
     if (!clientId || !file) return;
+    if (file.size > getMaxUploadFileBytes()) {
+      setUploadError(
+        `This file exceeds the ${formatBytes(getMaxUploadFileBytes())} per-file limit.`,
+      );
+      return;
+    }
 
     replaceFile(clientId, file);
     setUploading(true);
@@ -384,7 +398,7 @@ export function UploadViewV2({
               <Upload size={24} className="mx-auto mb-3 text-vault-muted" />
               <p className="text-sm text-vault-text">Drop files here or click to browse</p>
               <p className="mt-1 text-xs text-vault-muted">
-                JPG, PNG, GIF, HEIC, MP4, MOV · 500MB max · uploads survive flaky connections
+                JPG, PNG, GIF, HEIC, MP4, MOV · {formatBytes(getMaxUploadFileBytes())} max per file · uploads survive flaky connections
               </p>
               <input
                 ref={inputRef}

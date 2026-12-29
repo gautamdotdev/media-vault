@@ -24,14 +24,24 @@ const API_ENDPOINTS_CACHE_KEY = "media-vault-api-endpoints";
 type ApiEndpointConfig = {
   primaryServerUrl?: string | null;
   secondaryServerUrl?: string | null;
+  maxUploadFileBytes?: number;
+  fetchedAt?: number;
 };
+
+let configuredMaxUploadFileBytes = 500 * 1024 * 1024;
+const API_ENDPOINT_CONFIG_TTL_MS = 5 * 60 * 1000;
 
 function isApiEndpointConfig(value: unknown): value is ApiEndpointConfig {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const config = value as Record<string, unknown>;
   return ["primaryServerUrl", "secondaryServerUrl"].every(
     (key) => config[key] === undefined || config[key] === null || typeof config[key] === "string",
-  );
+  ) && (config.maxUploadFileBytes === undefined ||
+    (typeof config.maxUploadFileBytes === "number" &&
+      Number.isFinite(config.maxUploadFileBytes) &&
+      config.maxUploadFileBytes > 0)) &&
+    (config.fetchedAt === undefined ||
+      (typeof config.fetchedAt === "number" && Number.isFinite(config.fetchedAt)));
 }
 
 let apiBases = [DEFAULT_API_BASE];
@@ -39,15 +49,36 @@ let activeApiBaseIndex = 0;
 let endpointInitialization: Promise<void> | null = null;
 export const API_BASE = DEFAULT_API_BASE;
 export const getApiBase = () => apiBases[activeApiBaseIndex] ?? DEFAULT_API_BASE;
+export const getMaxUploadFileBytes = () => configuredMaxUploadFileBytes;
+export const setMaxUploadFileBytes = (value: number) => {
+  if (!Number.isFinite(value) || value <= 0) return;
+  configuredMaxUploadFileBytes = value;
+  try {
+    const cached = window.localStorage.getItem(API_ENDPOINTS_CACHE_KEY);
+    if (!cached) return;
+    const config: unknown = JSON.parse(cached);
+    if (!isApiEndpointConfig(config)) return;
+    window.localStorage.setItem(
+      API_ENDPOINTS_CACHE_KEY,
+      JSON.stringify({ ...config, maxUploadFileBytes: value, fetchedAt: Date.now() }),
+    );
+  } catch (error) {
+    console.warn("[api] Could not cache the upload size setting in this browser.", error);
+  }
+};
 export const apiUrl = (path: string) =>
   getApiBase() + (path.startsWith("/") ? path : "/" + path);
 
 export function configureApiEndpoints({
   primaryServerUrl,
   secondaryServerUrl,
+  maxUploadFileBytes,
+  fetchedAt,
 }: {
   primaryServerUrl?: string | null;
   secondaryServerUrl?: string | null;
+  maxUploadFileBytes?: number;
+  fetchedAt?: number;
 }): void {
   apiBases = [
     ...new Set(
@@ -57,10 +88,16 @@ export function configureApiEndpoints({
   ];
   if (!apiBases.length) apiBases = [""];
   activeApiBaseIndex = 0;
+  if (maxUploadFileBytes !== undefined) configuredMaxUploadFileBytes = maxUploadFileBytes;
   try {
     window.localStorage.setItem(
       API_ENDPOINTS_CACHE_KEY,
-      JSON.stringify({ primaryServerUrl, secondaryServerUrl }),
+      JSON.stringify({
+        primaryServerUrl,
+        secondaryServerUrl,
+        maxUploadFileBytes: configuredMaxUploadFileBytes,
+        fetchedAt: fetchedAt ?? Date.now(),
+      }),
     );
   } catch (error) {
     console.warn("[api] Could not cache server URL settings in this browser.", error);
@@ -71,13 +108,19 @@ export function initializeApiEndpoints(): Promise<void> {
   if (endpointInitialization) return endpointInitialization;
   endpointInitialization = (async () => {
     let hasCachedEndpoints = false;
+    let cachedEndpointsAreFresh = false;
     try {
       const cached = window.localStorage.getItem(API_ENDPOINTS_CACHE_KEY);
       if (cached) {
         const config: unknown = JSON.parse(cached);
         if (isApiEndpointConfig(config)) {
-          configureApiEndpoints(config);
+          configureApiEndpoints({ ...config, fetchedAt: config.fetchedAt ?? 0 });
           hasCachedEndpoints = true;
+          cachedEndpointsAreFresh =
+            typeof config.fetchedAt === "number" &&
+            Date.now() - config.fetchedAt >= 0 &&
+            Date.now() - config.fetchedAt < API_ENDPOINT_CONFIG_TTL_MS &&
+            typeof config.maxUploadFileBytes === "number";
         } else {
           console.warn("[api] Cached server URL settings have an invalid shape.");
         }
@@ -85,6 +128,8 @@ export function initializeApiEndpoints(): Promise<void> {
     } catch (error) {
       console.warn("[api] Cached server URL settings could not be read.", error);
     }
+
+    if (cachedEndpointsAreFresh) return;
 
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 1500);

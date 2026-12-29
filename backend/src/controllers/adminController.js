@@ -260,6 +260,11 @@ export const getStorageAccounts = asyncHandler(async (_req, res) => {
       secondaryServerUrl: settings.secondaryServerUrl || null,
       rateLimits: settings.rateLimits,
       rateLimitExemptVaultIds: settings.rateLimitExemptVaultIds || [],
+      maxUploadFileBytes:
+        settings.uploadMaxFileBytesOverride ?? env.maxUploadFileBytes,
+      uploadMaxFileBytesOverride: settings.uploadMaxFileBytesOverride ?? null,
+      defaultMaxUploadFileBytes: env.maxUploadFileBytes,
+      vpsEnabled: env.vpsEnabled,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,
       replicationTargetKeys: settings.replicationTargetKeys || [],
@@ -329,6 +334,11 @@ export const getStorageSettings = asyncHandler(async (_req, res) => {
       secondaryServerUrl: settings.secondaryServerUrl || null,
       rateLimits: settings.rateLimits,
       rateLimitExemptVaultIds: settings.rateLimitExemptVaultIds || [],
+      maxUploadFileBytes:
+        settings.uploadMaxFileBytesOverride ?? env.maxUploadFileBytes,
+      uploadMaxFileBytesOverride: settings.uploadMaxFileBytesOverride ?? null,
+      defaultMaxUploadFileBytes: env.maxUploadFileBytes,
+      vpsEnabled: env.vpsEnabled,
       roundRobinCursor: settings.roundRobinCursor,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,
@@ -366,6 +376,9 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
   if (req.body.rateLimitExemptVaultIds !== undefined) {
     settings.rateLimitExemptVaultIds = [...new Set(req.body.rateLimitExemptVaultIds)];
   }
+  if (req.body.uploadMaxFileBytesOverride !== undefined) {
+    settings.uploadMaxFileBytesOverride = req.body.uploadMaxFileBytesOverride;
+  }
   if (req.body.replicationEnabled !== undefined) {
     settings.replicationEnabled = Boolean(req.body.replicationEnabled);
   }
@@ -395,6 +408,11 @@ export const updateStorageSettings = asyncHandler(async (req, res) => {
       secondaryServerUrl: settings.secondaryServerUrl || null,
       rateLimits: settings.rateLimits,
       rateLimitExemptVaultIds: settings.rateLimitExemptVaultIds || [],
+      maxUploadFileBytes:
+        settings.uploadMaxFileBytesOverride ?? env.maxUploadFileBytes,
+      uploadMaxFileBytesOverride: settings.uploadMaxFileBytesOverride ?? null,
+      defaultMaxUploadFileBytes: env.maxUploadFileBytes,
+      vpsEnabled: env.vpsEnabled,
       roundRobinCursor: settings.roundRobinCursor,
       replicationEnabled: Boolean(settings.replicationEnabled),
       replicationCopies: settings.replicationCopies || 2,

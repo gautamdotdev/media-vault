@@ -13,7 +13,7 @@ export const createJobsSchema = z.object({
       z.object({
         clientId: z.string().min(1).max(100),
         fileName: z.string().min(1).max(500),
-        fileSize: z.coerce.number().positive().max(500 * 1024 * 1024),
+        fileSize: z.coerce.number().positive().max(5 * 1024 * 1024 * 1024),
         mimeType: z.string().max(200).optional().nullable(),
         resourceType: z.enum(["image", "video", "auto"]).optional(),
         lastModified: z.coerce.number().optional(),
@@ -31,7 +31,7 @@ export const jobIdParams = z.object({
 
 export const progressSchema = z.object({
   uploadedChunks: z.array(z.coerce.number().int().min(0).max(100000)).max(1000).optional(),
-  bytesUploaded: z.coerce.number().min(0).max(500 * 1024 * 1024).optional(),
+  bytesUploaded: z.coerce.number().min(0).max(5 * 1024 * 1024 * 1024).optional(),
 });
 
 export const failJobSchema = z.object({

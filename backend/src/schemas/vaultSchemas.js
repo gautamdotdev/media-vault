@@ -151,7 +151,7 @@ export const batchSyncSchema = z.object({
 export const uploadSignatureSchema = z.object({
   vaultId: z.string().regex(vaultIdPattern, "Invalid vaultId"),
   fileName: z.string().min(1).max(500),
-  fileSize: z.coerce.number().positive().max(500 * 1024 * 1024),
+  fileSize: z.coerce.number().positive().max(5 * 1024 * 1024 * 1024),
   resourceType: z.enum(["image", "video", "auto"]).optional(),
   folderId: z.string().min(1).max(100).nullable().optional(),
 });
@@ -161,7 +161,7 @@ export const chunkSignatureSchema = z.object({
   publicId: z.string().min(1).max(300),
   chunkIndex: z.coerce.number().int().min(0).max(1000),
   totalChunks: z.coerce.number().int().min(1).max(1000),
-  fileSize: z.coerce.number().positive().max(500 * 1024 * 1024),
+  fileSize: z.coerce.number().positive().max(5 * 1024 * 1024 * 1024),
   resourceType: z.enum(["image", "video", "auto"]).optional(),
 });
 
